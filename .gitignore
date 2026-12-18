@@ -6,6 +6,6 @@ __pycache__/
 shots/
 wasm-pkg/
 /web/pkg/
-data/
+/data/
 runs/
 *.egg-info/
