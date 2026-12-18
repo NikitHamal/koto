@@ -31,3 +31,12 @@ Every line (DSP, DSL, tokenizer, data generator, model) is original work from fi
 - `koto-mcp` (stdio JSON-RPC, 6 tools) verified end-to-end by `tests/test_agents_and_wasm.py`.
 - `crates/dsp-wasm` -> `web/pkg` (289 KB); bit-exact vs native for all six demos (FNV hash of f32 bits).
 - `web/` studio: AudioWorklet runtime, waveform + spectrogram, scorecard cells, `koto studio` server for plan/compile.
+
+## Phase 5 — Session 2
+No Phase 5 checklist was present in the previous ledger. Priorities: verify the shipped browser renderer, improve contact synthesis, publish a static studio and preserve the finished planner.
+
+- GitHub public; Pages configured from main:/docs.
+- Shared MoLab snapshot: RTX PRO 6000 Blackwell, 14840 MiB used / 82413 MiB free, /tmp reports 7.3G used (virtual filesystem). No `koto.planner.train` PID. FINAL_DONE exists; no restart, no shared workload changes. No separate Koto audio training run identified.
+- `/tmp/koto/runs/train.log`: completed 6000 steps, 2540.3 s, 3.39 GB, last loss 0.2817, validation loss 0.322064, token accuracy 91.014%, greedy exact match 27.333%, decode validity 100%.
+- `runs/planner_20m/final_eval.json` (600 prompts): 25.5% exact tokens; 100% structure, sound sequence, enum accuracy, schema validity, compile success and refusal precision/recall. Mean absolute numeric bin error 4.135, 79.61% within 8 bins. Next planner priority: numeric accuracy, not grammar validity.
+- model.pt 78,586,811 bytes, ckpt.pt 235,773,919 bytes. No gated dataset encountered (synthetic curriculum).

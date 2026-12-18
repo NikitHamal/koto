@@ -47,9 +47,9 @@ def test_json_patch_ops():
     assert [e["sound"] for e in s["events"]] == ["impact", "zap"]
 
 
-@pytest.mark.skipif(shutil.which("node") is None or not os.path.exists(os.environ.get("KOTO_WASM_NODE_PKG", "/tmp/wasm-node/koto_dsp_wasm.js")), reason="node/WASM build not available")
+@pytest.mark.skipif(shutil.which("node") is None, reason="node/WASM build not available")
 def test_wasm_matches_native_bit_exactly():
-    pkg = os.environ.get("KOTO_WASM_NODE_PKG", "/tmp/wasm-node/koto_dsp_wasm.js")
+    pkg = os.environ.get("KOTO_WASM_NODE_PKG", os.path.join(ROOT, "web/pkg/koto_dsp_wasm.js"))
     out = subprocess.run(["node", os.path.join(ROOT, "scripts", "wasm_hashes.cjs"), pkg], capture_output=True, text=True, check=True).stdout.split("\n")
     wasm = dict(l.split() for l in out if l)
     assert set(wasm) == set(DEMOS)
