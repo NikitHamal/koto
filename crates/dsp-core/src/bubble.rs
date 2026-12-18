@@ -11,7 +11,6 @@ struct Bubble {
     phase: f32,
     f0: f32,
     chirp: f32, // relative frequency growth per second
-    decay: f32, // amplitude decay per second
     age: f32,
     amp: f32,
     env: f32,
@@ -40,10 +39,19 @@ impl BubbleField {
         let f0 = (Self::minnaert_hz(r) * pitch).clamp(80.0, self.sr * 0.45);
         // empirical damping (van den Doel form): d = 0.043 f + 0.0014 f^1.5
         let decay = 0.043 * f0 + 0.0014 * f0 * m::sqrt(f0);
-        let slot = (!self.mask).trailing_zeros().min(31) as usize;
+        // In dense splashes keep the strongest ringing modes instead of
+        // repeatedly cutting off the last oscillator at full amplitude.
+        let slot = if self.mask == u32::MAX {
+            let mut quiet = 0;
+            for i in 1..self.pool.len() {
+                let strength = |b: &Bubble| b.amp.abs() * b.env;
+                if strength(&self.pool[i]) < strength(&self.pool[quiet]) { quiet = i; }
+            }
+            quiet
+        } else { (!self.mask).trailing_zeros() as usize };
         self.mask |= 1 << slot;
         self.pool[slot] = Bubble {
-            live: true, phase: 0.0, f0, chirp: 0.1 * decay, decay, age: 0.0, env: 1.0, mult: m::exp(-decay / self.sr),
+            live: true, phase: 0.0, f0, chirp: 0.1 * decay, age: 0.0, env: 1.0, mult: m::exp(-decay / self.sr),
             amp: amp * (0.25 + 0.75 * r / r_max.max(1e-3)) * (0.6 + 0.4 * rng.uniform()),
         };
     }
@@ -68,7 +76,9 @@ impl BubbleField {
             // attack ramp over ~1/4 period avoids a click at birth
             let atk = (b.age * b.f0 * 4.0).min(1.0);
             out += b.amp * env * atk * crate::util::fast_sin_cycles(b.phase);
-            b.phase += b.f0 * (1.0 + b.chirp * b.age) * dt;
+            // Small radii can start at the frequency ceiling. Clamp the
+            // instantaneous resonance too so the upward sweep cannot fold.
+            b.phase += (b.f0 * (1.0 + b.chirp * b.age)).min(self.sr * 0.45) * dt;
             if b.phase > 1.0 { b.phase -= 1.0; }
             b.age += dt;
         }
@@ -84,6 +94,27 @@ mod tests {
         // A 3 mm bubble rings near 1.09 kHz.
         let f = BubbleField::minnaert_hz(3.0);
         assert!((f - 1086.7).abs() < 2.0, "{f}");
+    }
+    #[test]
+    fn saturated_field_reuses_weakest_mode() {
+        let mut rng = ChaCha8::from_seed(1, 0);
+        let mut field = BubbleField::new(48000.0, &mut rng, 1.0);
+        for _ in 0..32 { field.spawn(&mut rng, 3.0, 3.0, 1.0, 1.0); }
+        field.pool[7].env = 0.001;
+        field.spawn(&mut rng, 1.0, 1.0, 1.0, 1.0);
+        assert!(field.pool[7].f0 > 3000.0);
+        assert!(field.pool[31].f0 < 1200.0);
+    }
+    #[test]
+    fn chirp_stays_below_nyquist() {
+        let mut rng = ChaCha8::from_seed(2, 0);
+        let mut field = BubbleField::new(48000.0, &mut rng, 0.1);
+        field.spawn(&mut rng, 0.06, 0.06, 1.0, 1.0);
+        for _ in 0..48 {
+            let prev = field.pool[0].phase;
+            field.tick(&mut rng, 0.1, 0.06, 0.06, 1.0, 1.0);
+            assert!((field.pool[0].phase - prev).rem_euclid(1.0) <= 0.45001);
+        }
     }
     #[test]
     fn bounded_output() {

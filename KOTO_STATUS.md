@@ -40,3 +40,5 @@ No Phase 5 checklist was present in the previous ledger. Priorities: verify the 
 - `/tmp/koto/runs/train.log`: completed 6000 steps, 2540.3 s, 3.39 GB, last loss 0.2817, validation loss 0.322064, token accuracy 91.014%, greedy exact match 27.333%, decode validity 100%.
 - `runs/planner_20m/final_eval.json` (600 prompts): 25.5% exact tokens; 100% structure, sound sequence, enum accuracy, schema validity, compile success and refusal precision/recall. Mean absolute numeric bin error 4.135, 79.61% within 8 bins. Next planner priority: numeric accuracy, not grammar validity.
 - model.pt 78,586,811 bytes, ckpt.pt 235,773,919 bytes. No gated dataset encountered (synthetic curriculum).
+- ModelScope `nikithamal/koto-planner-20m` private visibility verified. Downloaded weights match MoLab SHA-256: model `5927711977c232b878b3ec8a6545d73ace2f0d41b67b54ce67cad33a36c762a0`, checkpoint `dfe3979dee0ad6faaca1681229ab6df0cf90e1cc704dc6d682b4c297f775cbd5`.
+- Dense bubble fields now recycle the quietest resonance. Instantaneous chirp limited to 0.45 × sample rate. PyO3 and web WASM rebuilt; parity tests now load the browser binary directly via Node.
