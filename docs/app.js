@@ -1,164 +1,314 @@
-import init, { render, version } from './pkg/koto_dsp_wasm.js';
-import { KotoAudio, wavBlob } from './runtime/koto-audio.js';
+import init, { render, version } from "./pkg/koto_dsp_wasm.js";
+import { KotoAudio, wavBlob } from "./runtime/koto-audio.js";
 
 const $ = (id) => document.getElementById(id);
-let out = null, cursor = 0, playing = false, loop = false, selection = 0;
-const local = document.body.dataset.static !== 'true';
-const audio = new KotoAudio(m => {
-  if (m.type === 'ended') { playing = false; position(0); }
-  if (m.type === 'pos' && playing) position(m.pos);
+let out = null,
+  cursor = 0,
+  playing = false,
+  loop = false,
+  selection = 0;
+const local = document.body.dataset.static !== "true";
+const audio = new KotoAudio((m) => {
+  if (m.type === "ended") {
+    playing = false;
+    position(0);
+  }
+  if (m.type === "pos" && playing) position(m.pos);
 });
 function position(x) {
   cursor = x;
-  $('seek').value = x * 1000;
-  $('cursor').style.left = `${100*x}%`;
-  $('time').textContent = (x * (out?.left.length || 0) / 48000).toFixed(2) + ' s';
+  $("seek").value = x * 1000;
+  $("cursor").style.left = `${100 * x}%`;
+  $("time").textContent =
+    ((x * (out?.left.length || 0)) / 48000).toFixed(2) + " s";
 }
-const status = (t, cls = '') => { $('status').textContent = t; $('status').className = cls; };
+const status = (t, cls = "") => {
+  $("status").textContent = t;
+  $("status").className = cls;
+};
 const api = async (path, body) => {
-  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j;
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
 };
 
 function drawWave() {
-  const c = $('wave'), g = c.getContext('2d'), W = c.width, H = c.height;
-  g.fillStyle = '#11140f'; g.fillRect(0, 0, W, H);
+  const c = $("wave"),
+    g = c.getContext("2d"),
+    W = c.width,
+    H = c.height;
+  g.fillStyle = "#11140f";
+  g.fillRect(0, 0, W, H);
   if (!out) return;
-  const mid = H / 2, n = out.left.length, step = n / W;
-  g.fillStyle = '#d0fa78';
+  const mid = H / 2,
+    n = out.left.length,
+    step = n / W;
+  g.fillStyle = "#d0fa78";
   for (let x = 0; x < W; x++) {
-    let mn = 1, mx = -1;
-    for (let i = Math.floor(x * step), e = Math.min(n, Math.floor((x + 1) * step)); i < e; i += Math.max(1, (step / 16) | 0)) {
-      const v = (out.left[i] + out.right[i]) * 0.5; if (v < mn) mn = v; if (v > mx) mx = v;
+    let mn = 1,
+      mx = -1;
+    for (
+      let i = Math.floor(x * step), e = Math.min(n, Math.floor((x + 1) * step));
+      i < e;
+      i += Math.max(1, (step / 16) | 0)
+    ) {
+      const v = (out.left[i] + out.right[i]) * 0.5;
+      if (v < mn) mn = v;
+      if (v > mx) mx = v;
     }
-    g.fillRect(x, mid - mx * mid * 0.95, 1, Math.max(1, (mx - mn) * mid * 0.95));
+    g.fillRect(
+      x,
+      mid - mx * mid * 0.95,
+      1,
+      Math.max(1, (mx - mn) * mid * 0.95),
+    );
   }
-
 }
 
 function fft(re, im) {
   const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
-  for (let len = 2; len <= n; len <<= 1) {
-    const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a);
-    for (let i = 0; i < n; i += len) for (let k = 0, cr = 1, ci = 0; k < len / 2; k++) {
-      const ur = re[i + k], ui = im[i + k], vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci, vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
-      re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
-      const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+  for (let i = 1, j = 0; i < n; i++) {
+    let b = n >> 1;
+    for (; j & b; b >>= 1) j ^= b;
+    j ^= b;
+    if (i < j) {
+      [re[i], re[j]] = [re[j], re[i]];
+      [im[i], im[j]] = [im[j], im[i]];
     }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const a = (-2 * Math.PI) / len,
+      wr = Math.cos(a),
+      wi = Math.sin(a);
+    for (let i = 0; i < n; i += len)
+      for (let k = 0, cr = 1, ci = 0; k < len / 2; k++) {
+        const ur = re[i + k],
+          ui = im[i + k],
+          vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci,
+          vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+        re[i + k] = ur + vr;
+        im[i + k] = ui + vi;
+        re[i + k + len / 2] = ur - vr;
+        im[i + k + len / 2] = ui - vi;
+        const t = cr * wr - ci * wi;
+        ci = cr * wi + ci * wr;
+        cr = t;
+      }
   }
 }
 
 function drawSpec() {
-  const c = $('spec'), g = c.getContext('2d'), W = c.width, H = c.height, N = 1024;
-  g.fillStyle = '#11140f'; g.fillRect(0, 0, W, H);
+  const c = $("spec"),
+    g = c.getContext("2d"),
+    W = c.width,
+    H = c.height,
+    N = 1024;
+  g.fillStyle = "#11140f";
+  g.fillRect(0, 0, W, H);
   if (!out) return;
-  const win = new Float32Array(N).map((_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)));
-  const img = g.createImageData(W, H), re = new Float32Array(N), im = new Float32Array(N);
+  const win = new Float32Array(N).map(
+    (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)),
+  );
+  const img = g.createImageData(W, H),
+    re = new Float32Array(N),
+    im = new Float32Array(N);
   for (let x = 0; x < W; x++) {
-    const start = Math.floor(x * Math.max(0, out.left.length - N) / (W-1));
-    for (let i = 0; i < N; i++) { re[i] = 0.5 * ((out.left[start+i] || 0) + (out.right[start+i] || 0)) * win[i]; im[i] = 0; }
+    const start = Math.floor((x * Math.max(0, out.left.length - N)) / (W - 1));
+    for (let i = 0; i < N; i++) {
+      re[i] =
+        0.5 *
+        ((out.left[start + i] || 0) + (out.right[start + i] || 0)) *
+        win[i];
+      im[i] = 0;
+    }
     fft(re, im);
     for (let y = 0; y < H; y++) {
-      const f = Math.pow(y / H, 2.2), bin = Math.min(N / 2 - 1, Math.floor(f * N / 2)); // perceptual-ish frequency axis
-      const db = 20 * Math.log10(Math.hypot(re[bin], im[bin]) / N + 1e-9), u = Math.min(1, Math.max(0, (db + 100) / 70));
-      const o = ((H - 1 - y) * W + x) * 4; img.data[o] = 255 * Math.min(1, u * 1.6); img.data[o + 1] = 208 * Math.pow(u, 1.5); img.data[o + 2] = 40 * u; img.data[o + 3] = 255;
+      const f = Math.pow(y / H, 2.2),
+        bin = Math.min(N / 2 - 1, Math.floor((f * N) / 2)); // perceptual-ish frequency axis
+      const db = 20 * Math.log10(Math.hypot(re[bin], im[bin]) / N + 1e-9),
+        u = Math.min(1, Math.max(0, (db + 100) / 70));
+      const o = ((H - 1 - y) * W + x) * 4;
+      img.data[o] = 255 * Math.min(1, u * 1.6);
+      img.data[o + 1] = 208 * Math.pow(u, 1.5);
+      img.data[o + 2] = 40 * u;
+      img.data[o + 3] = 255;
     }
   }
   g.putImageData(img, 0, 0);
 }
 
 function stats(ms) {
-  const a = JSON.parse(out.analysis), dur = out.left.length / 48000;
-  const cells = [['Duration', dur.toFixed(2) + ' s'], ['Integrated', a.integrated_lufs.toFixed(1) + ' LUFS'], ['True peak', a.true_peak_dbtp.toFixed(1) + ' dBTP'],
-    ['Range', a.lra.toFixed(1) + ' LU']];
-  $('stats').innerHTML = cells.map(([k,v])=>`<div class="cell"><i>${k}</i><b>${v}</b></div>`).join('');
-  $('scale').innerHTML = Array.from({length:6},(_,i)=>`<span>${(dur*i/5).toFixed(2)}s</span>`).join('');
+  const a = JSON.parse(out.analysis),
+    dur = out.left.length / 48000;
+  const cells = [
+    ["Duration", dur.toFixed(2) + " s"],
+    ["Integrated", a.integrated_lufs.toFixed(1) + " LUFS"],
+    ["True peak", a.true_peak_dbtp.toFixed(1) + " dBTP"],
+    ["Range", a.lra.toFixed(1) + " LU"],
+  ];
+  $("stats").innerHTML = cells
+    .map(([k, v]) => `<div class="cell"><i>${k}</i><b>${v}</b></div>`)
+    .join("");
+  $("scale").innerHTML = Array.from(
+    { length: 6 },
+    (_, i) => `<span>${((dur * i) / 5).toFixed(2)}s</span>`,
+  ).join("");
 }
-function stop(){ playing=false; audio.stop(); position(0); }
+function stop() {
+  playing = false;
+  audio.stop();
+  position(0);
+}
 function doRender() {
   stop();
-  $('play').disabled = $('dl').disabled = true;
+  $("play").disabled = $("dl").disabled = true;
   try {
-    const graph = JSON.parse($('graph').value);
+    const graph = JSON.parse($("graph").value);
     const t0 = performance.now();
-    const r = render(JSON.stringify({...graph, analyze:true}));
-    try { out = {left:r.left, right:r.right, analysis:r.analysis_json, hash:r.hash_hex}; }
-    finally { r.free(); }
-    const ms = performance.now()-t0;
-    drawWave(); drawSpec(); stats(ms);
-    $('play').disabled = $('dl').disabled = false;
+    const r = render(JSON.stringify({ ...graph, analyze: true }));
+    try {
+      out = {
+        left: r.left,
+        right: r.right,
+        analysis: r.analysis_json,
+        hash: r.hash_hex,
+      };
+    } finally {
+      r.free();
+    }
+    const ms = performance.now() - t0;
+    drawWave();
+    drawSpec();
+    stats(ms);
+    $("play").disabled = $("dl").disabled = false;
     status(`Rendered in ${ms.toFixed(1)} ms · WASM ${version()} · ${out.hash}`);
-  } catch(e){ status(`Render failed: ${e.message || e}`, 'err'); }
+  } catch (e) {
+    status(`Render failed: ${e.message || e}`, "err");
+  }
 }
-function showTab(scene){
-  $('scene').hidden = !scene; $('graph').hidden = scene;
-  $('tabScene').setAttribute('aria-pressed',scene); $('tabGraph').setAttribute('aria-pressed',!scene);
-  $('compile').hidden = !local || !scene; $('render').hidden = scene;
+function showTab(scene) {
+  $("scene").hidden = !scene;
+  $("graph").hidden = scene;
+  $("tabScene").setAttribute("aria-pressed", scene);
+  $("tabGraph").setAttribute("aria-pressed", !scene);
+  $("compile").hidden = !local || !scene;
+  $("render").hidden = scene;
 }
-async function compile(){
-  const result = await api('/api/compile',{scene:JSON.parse($('scene').value)});
-  $('graph').value = JSON.stringify(result.graph,null,2); showTab(false); doRender();
+async function compile() {
+  const result = await api("/api/compile", {
+    scene: JSON.parse($("scene").value),
+  });
+  $("graph").value = JSON.stringify(result.graph, null, 2);
+  showTab(false);
+  doRender();
 }
-async function loadExample(item, button){
+async function loadExample(item, button) {
   const request = ++selection;
   stop();
-  const [scene,graph] = await Promise.all(['scene','graph'].map(async type=>{
-    const res=await fetch(`examples/${item.id}.${type}.json`); if(!res.ok) throw Error('Scene unavailable'); return res.json();
-  }));
-  if(request!==selection)return;
-  for(const b of $('library').children)b.setAttribute('aria-current',b===button);
-  $('name').textContent=item.title; $('category').textContent=item.category;
-  $('scene').value=JSON.stringify(scene,null,2); $('graph').value=JSON.stringify(graph,null,2);
-  setLoop(Boolean(scene.loop)); doRender();
+  const [scene, graph] = await Promise.all(
+    ["scene", "graph"].map(async (type) => {
+      const res = await fetch(`examples/${item.id}.${type}.json`);
+      if (!res.ok) throw Error("Scene unavailable");
+      return res.json();
+    }),
+  );
+  if (request !== selection) return;
+  for (const b of $("library").children)
+    b.setAttribute("aria-current", b === button);
+  $("name").textContent = item.title;
+  $("category").textContent = item.category;
+  $("scene").value = JSON.stringify(scene, null, 2);
+  $("graph").value = JSON.stringify(graph, null, 2);
+  setLoop(Boolean(scene.loop));
+  doRender();
 }
-function setLoop(value){ loop=value; $('loop').setAttribute('aria-pressed',loop); audio.setLoop(loop); }
-function view(spec){
-  $('wave').hidden=spec; $('spec').hidden=!spec;
-  $('waveTab').setAttribute('aria-pressed',!spec); $('specTab').setAttribute('aria-pressed',spec);
+function setLoop(value) {
+  loop = value;
+  $("loop").setAttribute("aria-pressed", loop);
+  audio.setLoop(loop);
 }
-const fail = e=>status(e.message || String(e),'err');
-async function boot(){
+function view(spec) {
+  $("wave").hidden = spec;
+  $("spec").hidden = !spec;
+  $("waveTab").setAttribute("aria-pressed", !spec);
+  $("specTab").setAttribute("aria-pressed", spec);
+}
+const fail = (e) => status(e.message || String(e), "err");
+async function boot() {
   await init();
-  const list=await fetch('examples/previews.json').then(r=>r.json());
-  $('count').textContent=list.length;
-  for(const item of list){
-    const b=document.createElement('button');
-    const bars=item.peaks.map((v,i)=>`M${i*3+2} ${24-v}v${2*v}`).join('');
-    b.innerHTML=`<svg viewBox="0 0 62 48" aria-hidden="true"><path d="${bars}" stroke="${item.color}" stroke-width="2" stroke-linecap="round"/></svg><span>${item.title}<i>${item.duration} s · ${item.category}</i></span>`;
-    b.onclick=()=>loadExample(item,b).catch(fail); $('library').append(b);
+  const list = await fetch("examples/previews.json").then((r) => r.json());
+  $("count").textContent = list.length;
+  for (const item of list) {
+    const b = document.createElement("button");
+    const bars = item.peaks
+      .map((v, i) => `M${i * 3 + 2} ${24 - v}v${2 * v}`)
+      .join("");
+    b.innerHTML = `<svg viewBox="0 0 62 48" aria-hidden="true"><path d="${bars}" stroke="${item.color}" stroke-width="2" stroke-linecap="round"/></svg><span>${item.title}<i>${item.duration} s · ${item.category}</i></span>`;
+    b.onclick = () => loadExample(item, b).catch(fail);
+    $("library").append(b);
   }
-  $('planner').hidden=!local; $('scene').readOnly=!local;
-  $('waveTab').onclick=()=>view(false); $('specTab').onclick=()=>view(true);
-  $('render').onclick=doRender; $('compile').onclick=()=>compile().catch(fail);
-  $('tabScene').onclick=()=>showTab(true); $('tabGraph').onclick=()=>showTab(false);
-  $('loop').onclick=()=>setLoop(!loop); $('stop').onclick=stop;
-  $('seek').oninput=()=>{
-    position($('seek').value/1000);
-    if(playing)audio.play(loop, Math.floor(cursor*out.left.length)).catch(fail);
+  $("planner").hidden = !local;
+  $("scene").readOnly = !local;
+  $("waveTab").onclick = () => view(false);
+  $("specTab").onclick = () => view(true);
+  $("render").onclick = doRender;
+  $("compile").onclick = () => compile().catch(fail);
+  $("tabScene").onclick = () => showTab(true);
+  $("tabGraph").onclick = () => showTab(false);
+  $("loop").onclick = () => setLoop(!loop);
+  $("stop").onclick = stop;
+  $("seek").oninput = () => {
+    position($("seek").value / 1000);
+    if (playing)
+      audio.play(loop, Math.floor(cursor * out.left.length)).catch(fail);
   };
-  $('play').onclick=async()=>{
-    $('play').disabled=true;
-    try{
-      await audio.init(); audio.load(out.left,out.right);
-      await audio.play(loop,playing || cursor===1 ? 0 : Math.floor(cursor*out.left.length)); playing=true;
-    }catch(e){fail(e);}finally{$('play').disabled=false;}
+  $("play").onclick = async () => {
+    $("play").disabled = true;
+    try {
+      await audio.init();
+      audio.load(out.left, out.right);
+      await audio.play(
+        loop,
+        playing || cursor === 1 ? 0 : Math.floor(cursor * out.left.length),
+      );
+      playing = true;
+    } catch (e) {
+      fail(e);
+    } finally {
+      $("play").disabled = false;
+    }
   };
-  $('dl').onclick=()=>{
-    const a=document.createElement('a'); a.href=URL.createObjectURL(wavBlob(out.left,out.right));
-    a.download=$('name').textContent+'.wav'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  $("dl").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(wavBlob(out.left, out.right));
+    a.download = $("name").textContent + ".wav";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
-  $('plan').onclick=async()=>{
-    $('plan').disabled=true; status('Planning…');
-    try{
-      const r=await api('/api/plan',{prompt:$('prompt').value});
-      $('scene').value=JSON.stringify(r.scene,null,2); showTab(true);
-      if(r.unsupported)throw Error('Speech, singing and animal voices are not supported.');
-      $('name').textContent='Custom scene'; $('category').textContent='Planner';
-      for(const b of $('library').children)b.removeAttribute('aria-current');
+  $("plan").onclick = async () => {
+    $("plan").disabled = true;
+    status("Planning…");
+    try {
+      const r = await api("/api/plan", { prompt: $("prompt").value });
+      $("scene").value = JSON.stringify(r.scene, null, 2);
+      showTab(true);
+      if (r.unsupported)
+        throw Error("Speech, singing and animal voices are not supported.");
+      $("name").textContent = "Custom scene";
+      $("category").textContent = "Planner";
+      for (const b of $("library").children) b.removeAttribute("aria-current");
       await compile();
-    }catch(e){fail(e);}finally{$('plan').disabled=false;}
+    } catch (e) {
+      fail(e);
+    } finally {
+      $("plan").disabled = false;
+    }
   };
-  await loadExample(list[0],$('library').firstChild);
+  await loadExample(list[0], $("library").firstChild);
 }
 boot().catch(fail);
