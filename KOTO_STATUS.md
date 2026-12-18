@@ -49,3 +49,4 @@ No Phase 5 checklist was present in the previous ledger. Priorities: verify the 
 - Kaggle `iamnikithamal/koto-planner-6000` created private, status ready, seven expanded files listed at matching sizes. Backup order: verified ModelScope, attempted Hugging Face (quota), then Kaggle.
 - Evaluation now excludes refusals from scene denominators and reports field-level bin errors. Historical 100% compile rate above includes refusals by the original scoring convention.
 - MCP edits reject invalid indices, malformed non-root pointers and missing replacement targets. Use `add` for new optional fields. Static Pages root returned HTTP 200.
+- `scripts/backup_modelscope.py` requires `MS_NAMESPACE` and `MODELSCOPE_API_TOKEN`, verifies private visibility and uploads only the five named model artifacts from a run folder. For datasets pass explicit archive files. No shared notebook files modified.
