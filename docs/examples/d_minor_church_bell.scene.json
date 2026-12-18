@@ -1,0 +1,57 @@
+{
+ "seed": 8,
+ "room": {
+  "rt60_s": 4.2,
+  "size": 3.2,
+  "wet_db": -9,
+  "damping": 0.5,
+  "predelay_ms": 35
+ },
+ "master": {
+  "preset": "film"
+ },
+ "events": [
+  {
+   "id": "toll",
+   "sound": "bell",
+   "at_s": 0.0,
+   "pitch": "D3",
+   "params": {
+    "timbre": "bell"
+   },
+   "gain_db": 0,
+   "repeat": {
+    "count": 2,
+    "interval_s": 2.6,
+    "jitter": 0.0,
+    "gain_jitter_db": 0.5
+   },
+   "spatial": {
+    "az_deg": -10,
+    "dist_m": 30
+   }
+  },
+  {
+   "id": "chord",
+   "sound": "stinger",
+   "anchor": {
+    "event_id": "toll",
+    "point": "end",
+    "offset_s": -4.5
+   },
+   "notes": [
+    "D3",
+    "F3",
+    "A3",
+    "D4",
+    "F4"
+   ],
+   "params": {
+    "timbre": "bell",
+    "spread_s": 0.11,
+    "decay_s": 5.5
+   },
+   "gain_db": -3
+  }
+ ]
+}

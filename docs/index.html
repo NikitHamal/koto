@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Koto — Sound studio</title><link rel="stylesheet" href="studio.css"></head>
+<body data-static="true">
+<header><div class="brand"><svg viewBox="0 0 40 40" width="40" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"><path d="M5 17v6m7-13v20m8-25v30m8-22v14m7-10v6"/></svg>koto</div><span class="chip">Studio</span><a href="https://github.com/NikitHamal/koto">GitHub ↗</a></header>
+<main>
+<aside><div class="row"><h2>Scene library</h2><span class="chip" id="count"></span></div><nav id="library" aria-label="Examples"></nav>
+<div id="planner" hidden><h2>Text to sound</h2><textarea aria-label="Prompt" id="prompt" placeholder="Six slow footsteps, then a door slam"></textarea><button id="plan">Plan scene</button></div>
+</aside>
+<article>
+<section class="deck">
+<div class="row"><small id="category">Procedural SFX</small><span class="dim">48 kHz · Stereo</span></div>
+<h1 id="name">Sound studio</h1>
+<div class="row views"><button id="waveTab" aria-pressed="true">Waveform</button><button id="specTab" aria-pressed="false">Spectrogram</button><output id="time">0.00 s</output></div>
+<div class="chart"><canvas id="wave" width="1600" height="440" aria-label="Audio waveform"></canvas><canvas id="spec" width="1200" height="420" aria-label="Frequency spectrum" hidden></canvas><div id="cursor"></div><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek"></div>
+<div id="scale" class="row"></div>
+<div class="row transport"><button class="primary" id="play" disabled><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 3v18l15-9Z"/></svg>Play</button><button aria-label="Stop" id="stop"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button><button id="loop" aria-label="Loop" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 12V9a3 3 0 013-3h13l-3-3m3 3-3 3m5 3v3a3 3 0 01-3 3H5l3-3m-3 3 3 3"/></svg></button><button id="dl" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Export WAV</button></div>
+</section>
+<div id="stats"></div><div role="status" id="status">Loading the WebAssembly engine…</div>
+<details><summary>Scene editor</summary><div class="row views"><button id="tabScene">Scene</button><button id="tabGraph" aria-pressed="true">Render graph</button></div>
+<textarea id="scene" aria-label="Scene JSON" hidden spellcheck="false" readonly></textarea><textarea id="graph" aria-label="Render graph JSON" spellcheck="false"></textarea><button id="compile" hidden>Compile scene</button><button id="render" class="primary">Render graph</button></details>
+</article></main><script type="module" src="app.js"></script></body></html>

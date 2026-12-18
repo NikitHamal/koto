@@ -1,0 +1,63 @@
+{
+ "seed": 11,
+ "room": {
+  "rt60_s": 0.6,
+  "wet_db": -22,
+  "size": 2.0
+ },
+ "master": {
+  "preset": "game"
+ },
+ "events": [
+  {
+   "id": "air",
+   "sound": "whoosh",
+   "at_s": 0.0,
+   "duration_s": 3.0,
+   "params": {
+    "speed": 0.9,
+    "tone": 0.4
+   },
+   "gain_db": -3,
+   "spatial": {
+    "x": [
+     {
+      "t": 0,
+      "v": -90
+     },
+     {
+      "t": 3,
+      "v": 90
+     }
+    ],
+    "y": 7,
+    "z": 3
+   }
+  },
+  {
+   "id": "whine",
+   "sound": "riser",
+   "at_s": 0.0,
+   "duration_s": 3.0,
+   "pitch": 330,
+   "params": {
+    "octaves": 1.0
+   },
+   "gain_db": -2,
+   "spatial": {
+    "x": [
+     {
+      "t": 0,
+      "v": -90
+     },
+     {
+      "t": 3,
+      "v": 90
+     }
+    ],
+    "y": 7,
+    "z": 3
+   }
+  }
+ ]
+}

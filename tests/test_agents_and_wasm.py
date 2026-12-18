@@ -56,3 +56,17 @@ def test_wasm_matches_native_bit_exactly():
     for name, scene in DEMOS.items():
         native = render_graph(compile_scene({k: v for k, v in scene.items() if v is not None})).hash_hex
         assert wasm[name] == native, f"{name}: wasm {wasm[name]} != native {native}"
+
+
+def test_pages_assets_match_studio():
+    from pathlib import Path
+    web = Path(ROOT) / 'web'
+    docs = Path(ROOT) / 'docs'
+    assert (docs / 'index.html').read_text() == (web / 'index.html').read_text().replace(
+        '<body>', '<body data-static="true">')
+    for pattern in ('app.js', 'studio.css', 'pkg/*.wasm', 'pkg/*.js', 'runtime/*.js', 'examples/*.json'):
+        for asset in web.glob(pattern):
+            assert asset.read_bytes() == (docs / asset.relative_to(web)).read_bytes(), asset.name
+    previews = json.loads((docs / 'examples/previews.json').read_text())
+    assert [p['id'] for p in previews] == list(DEMOS)
+    assert all(len(p['peaks']) == 20 and float(p['duration']) > 0 for p in previews)

@@ -48,3 +48,9 @@ koto.write_wav("out.wav", audio.stereo)
 koto synthesises sound effects, ambiences, UI feedback and tuned stingers. It does not do speech, singing or animal vocalisation; the planner
 emits an explicit `unsupported` refusal for those. The planner is trained on a procedural curriculum (see `docs/training.md`) and is
 validated on in-distribution held-out prompts; unseen phrasing generalises less well than the grammar guarantees validity.
+
+### Browser showcase
+
+[Open Koto Studio](https://nikithamal.github.io/koto/) to audition six procedural scenes, inspect their waveforms and spectra, edit the render graph and export stereo WAV files. Audio is synthesized locally, without sending the graph to a server. For the scene compiler and optional text planner, start `koto studio` from a source checkout.
+
+After rebuilding `web/pkg` or editing the studio, run `python scripts/sync_studio.py` with the native bindings installed, then run `pytest` with Node available. This regenerates the peak previews and the Pages bundle in `docs/` and checks binary parity across all demos.
