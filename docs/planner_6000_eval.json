@@ -1,0 +1,177 @@
+{
+ "n": 600,
+ "exact_token_match": 0.255,
+ "structure_match": 1.0,
+ "sound_sequence_match": 1.0,
+ "enum_token_accuracy": 1.0,
+ "scene_count": 555,
+ "refusal_count": 45,
+ "schema_valid_rate": 1.0,
+ "compile_success_rate": 1.0,
+ "bin_errors_by_field": {
+  "at": {
+   "n": 74,
+   "mae": 0.0,
+   "within_8": 1.0
+  },
+  "az": {
+   "n": 382,
+   "mae": 0.0,
+   "within_8": 1.0
+  },
+  "dist": {
+   "n": 382,
+   "mae": 5.49738219895288,
+   "within_8": 0.6335078534031413
+  },
+  "explosion.size": {
+   "n": 29,
+   "mae": 10.310344827586206,
+   "within_8": 0.5172413793103449
+  },
+  "fire.intensity": {
+   "n": 31,
+   "mae": 11.838709677419354,
+   "within_8": 0.41935483870967744
+  },
+  "footstep.weight": {
+   "n": 14,
+   "mae": 8.428571428571429,
+   "within_8": 0.5714285714285714
+  },
+  "gain": {
+   "n": 207,
+   "mae": 13.599033816425122,
+   "within_8": 0.3719806763285024
+  },
+  "impact.hardness": {
+   "n": 10,
+   "mae": 16.3,
+   "within_8": 0.3
+  },
+  "impact.size": {
+   "n": 26,
+   "mae": 8.846153846153847,
+   "within_8": 0.7307692307692307
+  },
+  "len": {
+   "n": 198,
+   "mae": 0.0,
+   "within_8": 1.0
+  },
+  "offset": {
+   "n": 631,
+   "mae": 0.0,
+   "within_8": 1.0
+  },
+  "pluck.brightness": {
+   "n": 21,
+   "mae": 14.19047619047619,
+   "within_8": 0.38095238095238093
+  },
+  "rain.intensity": {
+   "n": 23,
+   "mae": 11.043478260869565,
+   "within_8": 0.43478260869565216
+  },
+  "rep_count": {
+   "n": 260,
+   "mae": 0.0,
+   "within_8": 1.0
+  },
+  "rep_int": {
+   "n": 260,
+   "mae": 0.0,
+   "within_8": 1.0
+  },
+  "rep_jit": {
+   "n": 260,
+   "mae": 7.319230769230769,
+   "within_8": 0.7230769230769231
+  },
+  "riser.octaves": {
+   "n": 17,
+   "mae": 11.882352941176471,
+   "within_8": 0.23529411764705882
+  },
+  "room_size": {
+   "n": 188,
+   "mae": 11.21808510638298,
+   "within_8": 0.44680851063829785
+  },
+  "rt60": {
+   "n": 188,
+   "mae": 7.5,
+   "within_8": 0.6223404255319149
+  },
+  "rustle.intensity": {
+   "n": 31,
+   "mae": 14.096774193548388,
+   "within_8": 0.3548387096774194
+  },
+  "scene_dur": {
+   "n": 50,
+   "mae": 0.0,
+   "within_8": 1.0
+  },
+  "scrape.pressure": {
+   "n": 20,
+   "mae": 12.3,
+   "within_8": 0.4
+  },
+  "scrape.speed": {
+   "n": 21,
+   "mae": 16.761904761904763,
+   "within_8": 0.3333333333333333
+  },
+  "stinger.decay_s": {
+   "n": 18,
+   "mae": 17.166666666666668,
+   "within_8": 0.1111111111111111
+  },
+  "water.size": {
+   "n": 19,
+   "mae": 8.0,
+   "within_8": 0.631578947368421
+  },
+  "wet": {
+   "n": 188,
+   "mae": 8.914893617021276,
+   "within_8": 0.5425531914893617
+  },
+  "whoosh.speed": {
+   "n": 31,
+   "mae": 12.419354838709678,
+   "within_8": 0.3548387096774194
+  },
+  "whoosh.tone": {
+   "n": 13,
+   "mae": 14.76923076923077,
+   "within_8": 0.3076923076923077
+  },
+  "wind.strength": {
+   "n": 44,
+   "mae": 17.136363636363637,
+   "within_8": 0.20454545454545456
+  },
+  "x": {
+   "n": 210,
+   "mae": 0.0,
+   "within_8": 1.0
+  },
+  "y": {
+   "n": 105,
+   "mae": 0.0,
+   "within_8": 1.0
+  },
+  "z": {
+   "n": 105,
+   "mae": 0.0,
+   "within_8": 1.0
+  }
+ },
+ "refusal_recall": 1.0,
+ "refusal_precision": 1.0,
+ "mean_abs_bin_error_when_structure_matches": 4.134861932938856,
+ "bins_within_8_of_gold": 0.7961045364891519
+}
