@@ -47,6 +47,17 @@ def footstep(c: Ctx):
             vs.append(voice(NOISE(0.07, "pink", 0.8, 0.008), start=t0, dur=0.12, gain=g - 8, filt={"mode": "bandpass", "cutoff_hz": hz * j, "q": 0.5}))
             if s == "snow":
                 vs.append(voice({"type": "granular", "rate": 600, "jitter": 1.0, "grain_s": 0.003}, start=t0, dur=0.12, gain=g - 16, filt={"mode": "highpass", "cutoff_hz": 4000, "q": 0.7}))
+    if s in ("grass", "snow"):
+        # Sole loading between heel and toe: a muffled compaction pulse
+        # that darkens as the substrate compresses under the foot.
+        load = w ** 0.3
+        span = 0.095 / load
+        center = (480 if s == "snow" else 330) * j / load
+        vs.append(voice(NOISE(0.045, "pink", 0.8, 0.012), start=0.018 / load,
+                        dur=span, gain=-15 + 6 * (w - 1), send=-22,
+                        filt={"mode": "bandpass", "cutoff_hz": center, "q": 0.85},
+                        auto={"cutoff_hz": curve((0, center), (span, center * 0.45)),
+                              "gain_db": curve((0, -12), (span * 0.35, 0), (span, -60))}))
     return vs, 0.35
 
 

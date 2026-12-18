@@ -42,3 +42,4 @@ No Phase 5 checklist was present in the previous ledger. Priorities: verify the 
 - model.pt 78,586,811 bytes, ckpt.pt 235,773,919 bytes. No gated dataset encountered (synthetic curriculum).
 - ModelScope `nikithamal/koto-planner-20m` private visibility verified. Downloaded weights match MoLab SHA-256: model `5927711977c232b878b3ec8a6545d73ace2f0d41b67b54ce67cad33a36c762a0`, checkpoint `dfe3979dee0ad6faaca1681229ab6df0cf90e1cc704dc6d682b4c297f775cbd5`.
 - Dense bubble fields now recycle the quietest resonance. Instantaneous chirp limited to 0.45 × sample rate. PyO3 and web WASM rebuilt; parity tests now load the browser binary directly via Node.
+- Grass and snow footsteps add a weight-dependent sole compression pulse between the heel and toe contacts. Run Rust release tests serially on shared CPUs; the unchanged 0.015 RTF limit failed under concurrent compilation and passed serially.

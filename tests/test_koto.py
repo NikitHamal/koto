@@ -92,3 +92,21 @@ def test_loop_scene_wraps_seamlessly():
     a = render(s)
     assert abs(len(a.left) - 8 * 48000) <= 1
     assert abs(float(a.left[0] - a.left[-1])) < 0.2
+
+
+@pytest.mark.parametrize('surface', ['grass', 'snow'])
+def test_soft_footstep_load(surface):
+    from koto import compile_scene, render
+    pulses = []
+    for weight in (0.3, 2.0):
+        scene = {'seed': 18, 'events': [{'id': 'step', 'sound': 'footstep',
+                 'params': {'surface': surface, 'weight': weight}}]}
+        pulse = compile_scene(scene)['voices'][-1]
+        points = pulse['auto']['cutoff_hz']
+        assert points[-1]['v'] < points[0]['v']
+        assert pulse['start_s'] + pulse['dur_s'] < 0.35
+        audio = render(scene)
+        assert np.isfinite(audio.stereo).all() and audio.hash_hex == render(scene).hash_hex
+        pulses.append(pulse)
+    assert pulses[1]['dur_s'] < pulses[0]['dur_s']
+    assert pulses[1]['gain_db'] > pulses[0]['gain_db']
