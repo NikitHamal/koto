@@ -6,9 +6,10 @@ import sys
 from modelscope.hub.api import HubApi
 
 name, rtype, paths = sys.argv[1], sys.argv[2], sys.argv[3:]
+os.environ.setdefault("MODELSCOPE_ENDPOINT", "https://www.modelscope.ai")  # token is valid on the .ai endpoint
 api = HubApi()
 api.login(open("/tmp/ms_token").read().strip())
-user = os.environ.get("MS_NAMESPACE") or api.get_user_info()["Name"] if hasattr(api, "get_user_info") else "NikitHamal"
+user = os.environ.get("MS_NAMESPACE") or api.whoami().username
 repo = f"{user}/{name}"
 try:
     if rtype == "dataset":

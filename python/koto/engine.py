@@ -8,7 +8,6 @@ from typing import Any
 
 import numpy as np
 
-from . import _native
 
 SAMPLE_RATE = 48_000
 
@@ -41,6 +40,8 @@ class Audio:
 
 def render_graph(graph: dict[str, Any]) -> Audio:
     """Render a *flat render graph* (see docs/architecture.md) with the Rust core."""
+    from . import _native  # lazy: planner/training code runs without the Rust extension
+
     left, right, sr, analysis, h = _native.render_json(json.dumps({"analyze": False, **graph}, separators=(",", ":")))
     return Audio(
         np.frombuffer(left, dtype="<f4").copy(),
@@ -52,6 +53,8 @@ def render_graph(graph: dict[str, Any]) -> Audio:
 
 
 def analyze_loudness(stereo: np.ndarray) -> dict[str, float]:
+    from . import _native
+
     s = np.ascontiguousarray(stereo, dtype="<f4")
     return json.loads(_native.analyze(s[:, 0].tobytes(), s[:, 1].tobytes()))
 
