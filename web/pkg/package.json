@@ -1,0 +1,19 @@
+{
+  "name": "koto-dsp-wasm",
+  "type": "module",
+  "collaborators": [
+    "NikitHamal <iamnikithamal@gmail.com>"
+  ],
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "files": [
+    "koto_dsp_wasm_bg.wasm",
+    "koto_dsp_wasm.js",
+    "koto_dsp_wasm.d.ts"
+  ],
+  "main": "koto_dsp_wasm.js",
+  "types": "koto_dsp_wasm.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

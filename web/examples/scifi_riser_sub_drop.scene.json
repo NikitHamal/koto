@@ -1,0 +1,76 @@
+{
+ "seed": 99,
+ "room": {
+  "rt60_s": 1.8,
+  "wet_db": -15,
+  "size": 2.0
+ },
+ "master": {
+  "preset": "film"
+ },
+ "events": [
+  {
+   "id": "rise",
+   "sound": "riser",
+   "at_s": 0.0,
+   "duration_s": 3.2,
+   "pitch": 98,
+   "params": {
+    "octaves": 3.0
+   }
+  },
+  {
+   "id": "drop",
+   "sound": "sub_drop",
+   "anchor": {
+    "event_id": "rise",
+    "point": "end",
+    "offset_s": 0.0
+   },
+   "gain_db": 2
+  },
+  {
+   "id": "hit",
+   "sound": "explosion",
+   "anchor": {
+    "event_id": "rise",
+    "point": "end",
+    "offset_s": 0.0
+   },
+   "params": {
+    "size": 0.8
+   },
+   "gain_db": -5
+  },
+  {
+   "id": "zaps",
+   "sound": "zap",
+   "anchor": {
+    "event_id": "rise",
+    "point": "end",
+    "offset_s": 0.8
+   },
+   "pitch": 3200,
+   "repeat": {
+    "count": 4,
+    "interval_s": 0.22,
+    "jitter": 0.01,
+    "pitch_jitter_st": 3
+   },
+   "gain_db": -8,
+   "spatial": {
+    "az_deg": [
+     {
+      "t": 0,
+      "v": -60
+     },
+     {
+      "t": 1,
+      "v": 60
+     }
+    ],
+    "dist_m": 4
+   }
+  }
+ ]
+}

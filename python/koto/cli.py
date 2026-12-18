@@ -18,6 +18,8 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("audit", help="audit a WAV file")
     a.add_argument("wav")
     sub.add_parser("presets", help="list sound presets")
+    st = sub.add_parser("studio", help="serve the web studio + plan/compile API")
+    st.add_argument("--port", type=int, default=8765)
     d = sub.add_parser("demos", help="render and audit the six reference cues")
     d.add_argument("outdir", nargs="?", default="demo")
     ns = ap.parse_args(argv)
@@ -32,6 +34,9 @@ def main(argv: list[str] | None = None) -> int:
     elif ns.cmd == "presets":
         for k, (_, doc, params) in sorted(REGISTRY.items()):
             print(f"{k:<12} {doc}" + "".join(f"\n    {p}: {v}" for p, v in params.items()))
+    elif ns.cmd == "studio":
+        from .studio import serve
+        serve(ns.port)
     else:
         from .demos import main as demos_main
         return demos_main(ns.outdir)

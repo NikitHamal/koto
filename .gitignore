@@ -4,8 +4,6 @@ __pycache__/
 *.so
 .pytest_cache/
 shots/
-wasm-pkg/
-/web/pkg/
 /data/
 runs/
 *.egg-info/

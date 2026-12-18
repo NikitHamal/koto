@@ -1,0 +1,58 @@
+import json, os, shutil, subprocess, sys
+import pytest
+from koto import compile_scene
+from koto.demos import DEMOS
+from koto.engine import render_graph
+from koto import tools
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCENE = {"seed": 3, "events": [{"id": "a", "sound": "ui", "params": {"kind": "confirm"}}, {"id": "b", "sound": "impact", "params": {"material": "glass"}, "anchor": {"event_id": "a", "offset_s": 0.5}}]}
+
+
+def rpc(proc, i, method, params=None):
+    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params or {}}) + "\n"); proc.stdin.flush()
+    return json.loads(proc.stdout.readline())
+
+
+def test_mcp_stdio_end_to_end(tmp_path):
+    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "python"), KOTO_OUT_DIR=str(tmp_path), KOTO_PLANNER_DIR="/nonexistent")
+    p = subprocess.Popen([sys.executable, "-m", "koto.mcp_server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    try:
+        assert rpc(p, 1, "initialize")["result"]["serverInfo"]["name"] == "koto"
+        names = {t["name"] for t in rpc(p, 2, "tools/list")["result"]["tools"]}
+        assert names == {"describe_dsl", "plan_scene", "render_scene", "edit_scene_diff", "render_variants", "audit_audio"}
+        call = lambda i, n, a: json.loads(rpc(p, i, "tools/call", {"name": n, "arguments": a})["result"]["content"][0]["text"])
+        d = call(3, "describe_dsl", {})
+        assert "footstep" in d["sounds"] and "schema" in d
+        r = call(4, "render_scene", {"scene": SCENE})
+        assert r["status"] == "ok" and r["audit"]["verdict"] == "pass" and os.path.exists(r["wav_path"])
+        e = call(5, "edit_scene_diff", {"scene": SCENE, "ops": [{"op": "replace", "path": "/events/1/gain_db", "value": -12}]})
+        assert e["status"] == "ok" and "delta" in e and e["scene"]["events"][1]["gain_db"] == -12
+        v = call(6, "render_variants", {"scene": SCENE, "n": 3})
+        assert len(v["variants"]) == 3 and v["best_seed"] is not None
+        a = call(7, "audit_audio", {"path": r["wav_path"]})
+        assert a["verdict"] == "pass"
+        bad = call(8, "render_scene", {"scene": {"events": [{"sound": "nope"}]}})
+        assert bad["status"] == "invalid_scene"
+        ref = call(9, "render_scene", {"scene": {"unsupported": {"reason": "singing"}}})
+        assert ref["status"] == "unsupported"
+        pl = rpc(p, 10, "tools/call", {"name": "plan_scene", "arguments": {"prompt": "rain"}})["result"]
+        assert pl["isError"] and "planner weights not found" in pl["content"][0]["text"]
+    finally:
+        p.kill()
+
+
+def test_json_patch_ops():
+    s = tools.apply_ops(SCENE, [{"op": "add", "path": "/events/-", "value": {"sound": "zap"}}, {"op": "remove", "path": "/events/0"}])
+    assert [e["sound"] for e in s["events"]] == ["impact", "zap"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None or not os.path.exists(os.environ.get("KOTO_WASM_NODE_PKG", "/tmp/wasm-node/koto_dsp_wasm.js")), reason="node/WASM build not available")
+def test_wasm_matches_native_bit_exactly():
+    pkg = os.environ.get("KOTO_WASM_NODE_PKG", "/tmp/wasm-node/koto_dsp_wasm.js")
+    out = subprocess.run(["node", os.path.join(ROOT, "scripts", "wasm_hashes.cjs"), pkg], capture_output=True, text=True, check=True).stdout.split("\n")
+    wasm = dict(l.split() for l in out if l)
+    assert set(wasm) == set(DEMOS)
+    for name, scene in DEMOS.items():
+        native = render_graph(compile_scene({k: v for k, v in scene.items() if v is not None})).hash_hex
+        assert wasm[name] == native, f"{name}: wasm {wasm[name]} != native {native}"

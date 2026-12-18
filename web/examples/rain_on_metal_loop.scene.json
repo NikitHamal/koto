@@ -1,0 +1,35 @@
+{
+ "seed": 21,
+ "duration_s": 8.0,
+ "loop": true,
+ "loop_xfade_s": 0.6,
+ "room": {
+  "rt60_s": 1.0,
+  "wet_db": -18
+ },
+ "master": {
+  "preset": "game"
+ },
+ "events": [
+  {
+   "id": "rain",
+   "sound": "rain",
+   "at_s": 0.0,
+   "duration_s": 9.0,
+   "params": {
+    "surface": "metal",
+    "intensity": 0.7
+   }
+  },
+  {
+   "id": "gust",
+   "sound": "wind",
+   "at_s": 0.0,
+   "duration_s": 9.0,
+   "params": {
+    "strength": 0.3
+   },
+   "gain_db": -14
+  }
+ ]
+}

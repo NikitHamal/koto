@@ -21,3 +21,13 @@ Every line (DSP, DSL, tokenizer, data generator, model) is original work from fi
 - `crates/dsp-py` built with maturin (abi3, zero PyTorch at runtime). `python/koto`: Pydantic v2 DSL (anchors, repeats w/ jitter,
   automation curves, spatial paths, notes), compiler (cycle detection, anchor point start/end), 22 physics-recipe presets, audit scorecard.
 - 6 demo cues in `demo/` (wav + scene json + audit json); all pass the perceptual audit. 34 pytest tests pass.
+
+## Phase 3 - curriculum + 19.6M constrained planner: DONE (training run recorded below)
+- Exact FSM grammar over quantised program tokens (`planner/lang.py`), codec, tokenizer, RoPE/SwiGLU transformer (19.64M), KV-cache constrained decoder.
+- Generator: 600k train / 2k val examples (seeds 1 / 999). Dataset v1 (150k) backed up privately: ModelScope `nikithamal/koto-planner-data`.
+- 100-step CPU smoke: loss 6.59 -> 1.57, constrained decode validity 1.0. Full run on shared MoLab GPU (RTX PRO 6000, capped at 12 GB, ~3.4 GB used) alongside the TTS agent.
+
+## Phase 4 - MCP, WASM, studio: DONE
+- `koto-mcp` (stdio JSON-RPC, 6 tools) verified end-to-end by `tests/test_agents_and_wasm.py`.
+- `crates/dsp-wasm` -> `web/pkg` (289 KB); bit-exact vs native for all six demos (FNV hash of f32 bits).
+- `web/` studio: AudioWorklet runtime, waveform + spectrogram, scorecard cells, `koto studio` server for plan/compile.
