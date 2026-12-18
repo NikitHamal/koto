@@ -1,0 +1,48 @@
+{
+ "verdict": "pass",
+ "score": 0.92,
+ "issues": [],
+ "warnings": [
+  "sharp discontinuity (click score 0.91); fine for percussive material"
+ ],
+ "signal": {
+  "duration_s": 14.121,
+  "true_peak_dbtp": -9.71,
+  "sample_peak_db": -9.71,
+  "clipped_samples": 0,
+  "dc_offset": 3e-05,
+  "click_score": 0.907,
+  "pre_onset_silence_ms": 0.0,
+  "tail_silence_ms": 4064.0
+ },
+ "perceptual": {
+  "integrated_lufs": -23.85,
+  "loudness_range_lu": 19.49,
+  "short_term_max_lufs": -24.15,
+  "momentary_max_lufs": -18.55,
+  "spectral_centroid": {
+   "mean_hz": 733.7077917130536,
+   "trend": "steady",
+   "slope_oct_per_s": 0.05045631370183375,
+   "trajectory_hz": [
+    571.1,
+    404.5,
+    485.9,
+    372.5,
+    741.9,
+    643.4,
+    543.3,
+    463.7
+   ]
+  },
+  "onset_rise_ms": 0.0,
+  "onset_steepness_db_per_ms": 31.75,
+  "stereo_correlation": 0.99,
+  "stereo_width": 0.071
+ },
+ "render": {
+  "wall_ms": 120.8,
+  "rtf": 0.00856,
+  "sha": "3310c076357049fb"
+ }
+}

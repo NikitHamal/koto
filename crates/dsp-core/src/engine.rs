@@ -172,7 +172,7 @@ pub fn render_scene(spec: &SceneSpec) -> Result<Rendered, KotoError> {
         l = a; r = b;
     }
     if let Some((target, ceil)) = spec.master.resolve() {
-        master::master(&mut l, &mut r, target, ceil, spec.master.max_boost_db.unwrap_or(30.0), sr);
+        master::master(&mut l, &mut r, target, ceil, spec.master.max_boost_db.unwrap_or(48.0), sr);
     }
     let analysis = master::analyze(&l, &r);
     Ok(Rendered { left: l, right: r, sample_rate: SAMPLE_RATE, analysis })

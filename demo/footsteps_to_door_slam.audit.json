@@ -1,0 +1,46 @@
+{
+ "verdict": "pass",
+ "score": 1.0,
+ "issues": [],
+ "warnings": [],
+ "signal": {
+  "duration_s": 3.702,
+  "true_peak_dbtp": -1.0,
+  "sample_peak_db": -1.0,
+  "clipped_samples": 0,
+  "dc_offset": 0.00195,
+  "click_score": 0.42,
+  "pre_onset_silence_ms": 0.0,
+  "tail_silence_ms": 863.3
+ },
+ "perceptual": {
+  "integrated_lufs": -16.48,
+  "loudness_range_lu": 1.45,
+  "short_term_max_lufs": -18.39,
+  "momentary_max_lufs": -13.89,
+  "spectral_centroid": {
+   "mean_hz": 1406.905408942055,
+   "trend": "steady",
+   "slope_oct_per_s": -0.14118617603757216,
+   "trajectory_hz": [
+    293.5,
+    671.1,
+    982.3,
+    521.0,
+    569.7,
+    374.9,
+    681.9,
+    373.2
+   ]
+  },
+  "onset_rise_ms": 0.0,
+  "onset_steepness_db_per_ms": 150.06,
+  "stereo_correlation": 0.792,
+  "stereo_width": 0.421
+ },
+ "render": {
+  "wall_ms": 31.0,
+  "rtf": 0.00836,
+  "sha": "04237b4e6cfb93b1"
+ }
+}

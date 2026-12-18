@@ -1,0 +1,78 @@
+{
+ "seed": 3,
+ "room": {
+  "rt60_s": 0.35,
+  "wet_db": -26,
+  "size": 0.6
+ },
+ "master": {
+  "preset": "web"
+ },
+ "events": [
+  {
+   "id": "hover",
+   "sound": "ui",
+   "at_s": 0.0,
+   "params": {
+    "kind": "hover"
+   }
+  },
+  {
+   "id": "tick",
+   "sound": "ui",
+   "anchor": {
+    "event_id": "hover",
+    "offset_s": 0.4
+   },
+   "params": {
+    "kind": "tick"
+   }
+  },
+  {
+   "id": "toggle",
+   "sound": "ui",
+   "anchor": {
+    "event_id": "tick",
+    "offset_s": 0.4
+   },
+   "params": {
+    "kind": "toggle"
+   }
+  },
+  {
+   "id": "confirm",
+   "sound": "ui",
+   "anchor": {
+    "event_id": "toggle",
+    "offset_s": 0.5
+   },
+   "params": {
+    "kind": "confirm"
+   }
+  },
+  {
+   "id": "notify",
+   "sound": "ui",
+   "anchor": {
+    "event_id": "confirm",
+    "offset_s": 0.9
+   },
+   "params": {
+    "kind": "notify"
+   },
+   "pitch": "E6"
+  },
+  {
+   "id": "error",
+   "sound": "ui",
+   "anchor": {
+    "event_id": "notify",
+    "offset_s": 1.1
+   },
+   "params": {
+    "kind": "error"
+   },
+   "pitch": "A5"
+  }
+ ]
+}

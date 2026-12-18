@@ -1,0 +1,84 @@
+{
+ "seed": 5,
+ "room": {
+  "rt60_s": 0.9,
+  "wet_db": -16,
+  "size": 1.4
+ },
+ "master": {
+  "preset": "game"
+ },
+ "events": [
+  {
+   "id": "steps",
+   "sound": "footstep",
+   "at_s": 0.0,
+   "params": {
+    "surface": "concrete",
+    "weight": 1.1
+   },
+   "repeat": {
+    "count": 6,
+    "interval_s": 0.52,
+    "jitter": 0.02,
+    "gain_jitter_db": 1.5
+   },
+   "spatial": {
+    "az_deg": [
+     {
+      "t": 0,
+      "v": -50
+     },
+     {
+      "t": 3,
+      "v": 0
+     }
+    ],
+    "dist_m": [
+     {
+      "t": 0,
+      "v": 9
+     },
+     {
+      "t": 3,
+      "v": 2.5
+     }
+    ]
+   }
+  },
+  {
+   "id": "creak",
+   "sound": "door",
+   "params": {
+    "action": "creak"
+   },
+   "anchor": {
+    "event_id": "steps",
+    "offset_s": 0.25
+   },
+   "duration_s": 1.1,
+   "gain_db": -4,
+   "spatial": {
+    "az_deg": 20,
+    "dist_m": 2.5
+   }
+  },
+  {
+   "id": "slam",
+   "sound": "door",
+   "params": {
+    "action": "slam"
+   },
+   "anchor": {
+    "event_id": "creak",
+    "point": "end",
+    "offset_s": 0.35
+   },
+   "gain_db": 3,
+   "spatial": {
+    "az_deg": 20,
+    "dist_m": 2.5
+   }
+  }
+ ]
+}

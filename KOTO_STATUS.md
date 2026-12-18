@@ -16,3 +16,8 @@ Every line (DSP, DSL, tokenizer, data generator, model) is original work from fi
 - All transcendentals via `libm` => bit-identical native / Python / WASM.
 - Tests: 19 unit + 6 integration (stability over extreme params, determinism, Doppler, RTF).
 - Measured RTF (5 voices, Doppler, FDN, mastering): ~0.012 (12 ms per audio-second) on 4 shared vCPUs.
+
+## Phase 2 - PyO3 bindings, Scene Graph DSL, presets, audit: DONE
+- `crates/dsp-py` built with maturin (abi3, zero PyTorch at runtime). `python/koto`: Pydantic v2 DSL (anchors, repeats w/ jitter,
+  automation curves, spatial paths, notes), compiler (cycle detection, anchor point start/end), 22 physics-recipe presets, audit scorecard.
+- 6 demo cues in `demo/` (wav + scene json + audit json); all pass the perceptual audit. 34 pytest tests pass.
