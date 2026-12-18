@@ -82,3 +82,15 @@ def test_encode_decode_roundtrip():
     assert back["events"][0]["repeat"]["count"] == 5 and back["events"][1]["notes"] == ["D3", "F3", "A3"]
     assert back["events"][1]["anchor"]["event_id"] == "e0"
     Scene.model_validate(back)
+
+
+def test_aligned_numeric_diagnostics():
+    from koto.planner.evaluate import field_errors
+    scene = {'events': [{'id': 'e0', 'sound': 'footstep', 'params': {'weight': 1.0}}]}
+    gold = encode_scene(scene)
+    pred = list(gold)
+    i = next(i for i, t in enumerate(pred) if t.startswith('Q'))
+    pred[i] = 'Q0'
+    assert dict(field_errors(pred, gold))['footstep.weight'] == int(gold[i][1:])
+    assert list(field_errors(pred[:-1], gold)) == []
+    assert list(field_errors(['<unsup>'], gold)) == []
