@@ -1,6 +1,6 @@
 // koto-audio.js: zero-dependency Web Audio runtime. Renders with the WASM core and plays through an
 // AudioWorklet at the engine's native 48 kHz, with sample-accurate looping and position reporting.
-const WORKLET_SRC = `
+export const WORKLET_SRC = `
 class KotoPlayer extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -8,8 +8,8 @@ class KotoPlayer extends AudioWorkletProcessor {
     this.pos = 0; this.playing = false; this.loop = false; this.tick = 0;
     this.port.onmessage = (e) => {
       const m = e.data;
-      if (m.type === 'load') { this.l = m.left; this.r = m.right; this.pos = 0; }
-      else if (m.type === 'play') { this.playing = true; this.loop = !!m.loop; if (m.from !== undefined) this.pos = m.from; }
+      if (m.type === 'load') { this.l = m.left; this.r = m.right; this.pos = 0; this.playing = false; }
+      else if (m.type === 'play') { this.playing = true; this.loop = !!m.loop; if (Number.isFinite(m.from)) this.pos = Math.max(0, Math.min(this.l.length, Math.floor(m.from))); }
       else if (m.type === 'stop') { this.playing = false; this.pos = 0; this.port.postMessage({ type: 'pos', pos: 0, playing: false }); }
       else if (m.type === 'loop') { this.loop = !!m.loop; }
     };
@@ -18,7 +18,7 @@ class KotoPlayer extends AudioWorkletProcessor {
     const o = out[0], n = o[0].length, len = this.l.length;
     if (!this.playing || len === 0) { o[0].fill(0); o[1].fill(0); return true; }
     for (let i = 0; i < n; i++) {
-      if (this.pos >= len) { if (this.loop) this.pos = 0; else { this.playing = false; o[0].fill(0, i); o[1].fill(0, i); this.port.postMessage({ type: 'ended' }); break; } }
+      if (this.pos >= len) { if (this.loop) this.pos = 0; else { this.playing = false; o[0].fill(0, i); o[1].fill(0, i); this.pos = 0; this.port.postMessage({ type: 'ended' }); return true; } }
       o[0][i] = this.l[this.pos]; o[1][i] = this.r[this.pos]; this.pos++;
     }
     if ((this.tick++ & 7) === 0) this.port.postMessage({ type: 'pos', pos: this.pos / len, playing: this.playing });
@@ -33,7 +33,9 @@ export class KotoAudio {
     if (this.ctx) { if (this.ctx.state === 'suspended') await this.ctx.resume(); return; }
     this.ctx = new AudioContext({ sampleRate: this.sampleRate, latencyHint: 'interactive' });
     const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'text/javascript' }));
-    await this.ctx.audioWorklet.addModule(url);
+    try { await this.ctx.audioWorklet.addModule(url); }
+    catch (error) { await this.ctx.close(); this.ctx = null; throw error; }
+    finally { URL.revokeObjectURL(url); }
     this.node = new AudioWorkletNode(this.ctx, 'koto-player', { outputChannelCount: [2] });
     this.node.connect(this.ctx.destination);
     this.node.port.onmessage = (e) => this.onState(e.data);

@@ -86,3 +86,8 @@ def test_patch_escaped_keys_and_append_bounds():
     assert updated == {'a/b': {'~': [4]}}
     with pytest.raises(ValueError):
         tools.apply_ops(SCENE, [{'op': 'add', 'path': '/events/12', 'value': {}}])
+
+
+@pytest.mark.skipif(shutil.which('node') is None, reason='Node unavailable')
+def test_audio_runtime():
+    subprocess.run(['node', os.path.join(ROOT, 'scripts/audio_runtime_test.mjs')], check=True)
