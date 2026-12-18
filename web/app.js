@@ -1,5 +1,7 @@
 import init, { render, version } from "./pkg/koto_dsp_wasm.js";
 import { KotoAudio, wavBlob } from "./runtime/koto-audio.js";
+import { compileScene } from "./runtime/koto-compiler.js";
+import { planPrompt } from "./runtime/koto-planner.js";
 
 const $ = (id) => document.getElementById(id);
 let out = null,
@@ -7,6 +9,7 @@ let out = null,
   playing = false,
   loop = false,
   selection = 0;
+
 const local = document.body.dataset.static !== "true";
 const audio = new KotoAudio((m) => {
   if (m.type === "ended") {
@@ -15,6 +18,7 @@ const audio = new KotoAudio((m) => {
   }
   if (m.type === "pos" && playing) position(m.pos);
 });
+
 function position(x) {
   cursor = x;
   $("seek").value = x * 1000;
@@ -22,10 +26,12 @@ function position(x) {
   $("time").textContent =
     ((x * (out?.left.length || 0)) / 48000).toFixed(2) + " s";
 }
+
 const status = (t, cls = "") => {
   $("status").textContent = t;
   $("status").className = cls;
 };
+
 const api = async (path, body) => {
   const r = await fetch(path, {
     method: "POST",
@@ -42,7 +48,7 @@ function drawWave() {
     g = c.getContext("2d"),
     W = c.width,
     H = c.height;
-  g.fillStyle = "#11140f";
+  g.fillStyle = "#10130e";
   g.fillRect(0, 0, W, H);
   if (!out) return;
   const mid = H / 2,
@@ -108,7 +114,7 @@ function drawSpec() {
     W = c.width,
     H = c.height,
     N = 1024;
-  g.fillStyle = "#11140f";
+  g.fillStyle = "#10130e";
   g.fillRect(0, 0, W, H);
   if (!out) return;
   const win = new Float32Array(N).map(
@@ -129,7 +135,7 @@ function drawSpec() {
     fft(re, im);
     for (let y = 0; y < H; y++) {
       const f = Math.pow(y / H, 2.2),
-        bin = Math.min(N / 2 - 1, Math.floor((f * N) / 2)); // perceptual-ish frequency axis
+        bin = Math.min(N / 2 - 1, Math.floor((f * N) / 2));
       const db = 20 * Math.log10(Math.hypot(re[bin], im[bin]) / N + 1e-9),
         u = Math.min(1, Math.max(0, (db + 100) / 70));
       const o = ((H - 1 - y) * W + x) * 4;
@@ -142,7 +148,7 @@ function drawSpec() {
   g.putImageData(img, 0, 0);
 }
 
-function stats(ms) {
+function stats() {
   const a = JSON.parse(out.analysis),
     dur = out.left.length / 48000;
   const cells = [
@@ -159,14 +165,31 @@ function stats(ms) {
     (_, i) => `<span>${((dur * i) / 5).toFixed(2)}s</span>`,
   ).join("");
 }
+
 function stop() {
   playing = false;
   audio.stop();
   position(0);
 }
+
+async function playFromStart() {
+  if (!out) return;
+  $("play").disabled = true;
+  try {
+    await audio.init();
+    audio.load(out.left, out.right);
+    await audio.play(loop, 0);
+    playing = true;
+  } catch (e) {
+    fail(e);
+  } finally {
+    $("play").disabled = false;
+  }
+}
+
 function doRender() {
   stop();
-  $("play").disabled = $("dl").disabled = true;
+  $("play").disabled = $("dl").disabled = $("variant").disabled = true;
   try {
     const graph = JSON.parse($("graph").value);
     const t0 = performance.now();
@@ -184,29 +207,80 @@ function doRender() {
     const ms = performance.now() - t0;
     drawWave();
     drawSpec();
-    stats(ms);
-    $("play").disabled = $("dl").disabled = false;
+    stats();
+    $("play").disabled = $("dl").disabled = $("variant").disabled = false;
     status(`Rendered in ${ms.toFixed(1)} ms · WASM ${version()} · ${out.hash}`);
+    return true;
   } catch (e) {
     status(`Render failed: ${e.message || e}`, "err");
+    return false;
   }
 }
+
 function showTab(scene) {
   $("scene").hidden = !scene;
   $("graph").hidden = scene;
-  $("tabScene").setAttribute("aria-pressed", scene);
-  $("tabGraph").setAttribute("aria-pressed", !scene);
-  $("compile").hidden = !local || !scene;
+  $("tabScene").setAttribute("aria-pressed", String(scene));
+  $("tabGraph").setAttribute("aria-pressed", String(!scene));
+  $("compile").hidden = !scene;
   $("render").hidden = scene;
 }
-async function compile() {
-  const result = await api("/api/compile", {
-    scene: JSON.parse($("scene").value),
-  });
-  $("graph").value = JSON.stringify(result.graph, null, 2);
-  showTab(false);
-  doRender();
+
+async function compile(autoPlay = false) {
+  const sceneObj = JSON.parse($("scene").value);
+  let graph;
+  if (local) {
+    try {
+      const result = await api("/api/compile", { scene: sceneObj });
+      graph = result.graph;
+    } catch {
+      graph = compileScene(sceneObj);
+    }
+  } else {
+    graph = compileScene(sceneObj);
+  }
+  $("graph").value = JSON.stringify(graph, null, 2);
+  setLoop(Boolean(sceneObj.loop));
+  const ok = doRender();
+  if (ok && autoPlay) await playFromStart();
 }
+
+async function runPrompt(promptText, autoPlay = true) {
+  const text = String(promptText || "").trim();
+  if (!text) return;
+  $("plan").disabled = true;
+  status("Planning scene…");
+  try {
+    let sceneObj = null;
+    if (local) {
+      try {
+        const r = await api("/api/plan", { prompt: text });
+        sceneObj = r.scene;
+      } catch {
+        sceneObj = planPrompt(text);
+      }
+    } else {
+      sceneObj = planPrompt(text);
+    }
+    $("scene").value = JSON.stringify(sceneObj, null, 2);
+    showTab(true);
+    if (sceneObj.unsupported) {
+      throw new Error(
+        sceneObj.unsupported.message ||
+          "Speech, singing and animal voices are not supported.",
+      );
+    }
+    $("name").textContent = text.length > 52 ? text.slice(0, 49) + "…" : text;
+    $("category").textContent = "Prompt · Live synthesis";
+    for (const b of $("library").children) b.removeAttribute("aria-current");
+    await compile(autoPlay);
+  } catch (e) {
+    fail(e);
+  } finally {
+    $("plan").disabled = false;
+  }
+}
+
 async function loadExample(item, button) {
   const request = ++selection;
   stop();
@@ -219,7 +293,7 @@ async function loadExample(item, button) {
   );
   if (request !== selection) return;
   for (const b of $("library").children)
-    b.setAttribute("aria-current", b === button);
+    b.setAttribute("aria-current", String(b === button));
   $("name").textContent = item.title;
   $("category").textContent = item.category;
   $("scene").value = JSON.stringify(scene, null, 2);
@@ -227,18 +301,22 @@ async function loadExample(item, button) {
   setLoop(Boolean(scene.loop));
   doRender();
 }
+
 function setLoop(value) {
   loop = value;
-  $("loop").setAttribute("aria-pressed", loop);
+  $("loop").setAttribute("aria-pressed", String(loop));
   audio.setLoop(loop);
 }
+
 function view(spec) {
   $("wave").hidden = spec;
   $("spec").hidden = !spec;
-  $("waveTab").setAttribute("aria-pressed", !spec);
-  $("specTab").setAttribute("aria-pressed", spec);
+  $("waveTab").setAttribute("aria-pressed", String(!spec));
+  $("specTab").setAttribute("aria-pressed", String(spec));
 }
+
 const fail = (e) => status(e.message || String(e), "err");
+
 async function boot() {
   await init();
   const list = await fetch("examples/previews.json").then((r) => r.json());
@@ -252,21 +330,34 @@ async function boot() {
     b.onclick = () => loadExample(item, b).catch(fail);
     $("library").append(b);
   }
-  $("planner").hidden = !local;
-  $("scene").readOnly = !local;
+  showTab(true);
+
   $("waveTab").onclick = () => view(false);
   $("specTab").onclick = () => view(true);
-  $("render").onclick = doRender;
-  $("compile").onclick = () => compile().catch(fail);
+  $("render").onclick = () => doRender();
+  $("compile").onclick = () => compile(false).catch(fail);
   $("tabScene").onclick = () => showTab(true);
   $("tabGraph").onclick = () => showTab(false);
   $("loop").onclick = () => setLoop(!loop);
   $("stop").onclick = stop;
+
+  $("variant").onclick = async () => {
+    try {
+      const sceneObj = JSON.parse($("scene").value);
+      sceneObj.seed = ((sceneObj.seed || 0) + Math.floor(Math.random() * 997) + 1) % 100000;
+      $("scene").value = JSON.stringify(sceneObj, null, 2);
+      await compile(true);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   $("seek").oninput = () => {
     position($("seek").value / 1000);
     if (playing)
       audio.play(loop, Math.floor(cursor * out.left.length)).catch(fail);
   };
+
   $("play").onclick = async () => {
     $("play").disabled = true;
     try {
@@ -283,32 +374,31 @@ async function boot() {
       $("play").disabled = false;
     }
   };
+
   $("dl").onclick = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(wavBlob(out.left, out.right));
-    a.download = $("name").textContent + ".wav";
+    a.download = $("name").textContent.replace(/[^a-z0-9\-_]+/gi, "_") + ".wav";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
-  $("plan").onclick = async () => {
-    $("plan").disabled = true;
-    status("Planning…");
-    try {
-      const r = await api("/api/plan", { prompt: $("prompt").value });
-      $("scene").value = JSON.stringify(r.scene, null, 2);
-      showTab(true);
-      if (r.unsupported)
-        throw Error("Speech, singing and animal voices are not supported.");
-      $("name").textContent = "Custom scene";
-      $("category").textContent = "Planner";
-      for (const b of $("library").children) b.removeAttribute("aria-current");
-      await compile();
-    } catch (e) {
-      fail(e);
-    } finally {
-      $("plan").disabled = false;
+
+  $("plan").onclick = () => runPrompt($("prompt").value, true);
+  $("prompt").addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      runPrompt($("prompt").value, true);
     }
-  };
+  });
+
+  for (const chip of document.querySelectorAll(".prompt-chip")) {
+    chip.onclick = () => {
+      $("prompt").value = chip.dataset.prompt;
+      runPrompt(chip.dataset.prompt, true);
+    };
+  }
+
   await loadExample(list[0], $("library").firstChild);
 }
+
 boot().catch(fail);

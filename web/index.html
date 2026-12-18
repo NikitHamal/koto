@@ -3,7 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Koto — Sound studio</title>
+    <title>Koto — Procedural Sound Studio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Poppins:wght@400;500;600;700&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..600,0..1,-50..200&display=swap"
+    />
     <link rel="stylesheet" href="studio.css" />
   </head>
   <body>
@@ -11,46 +17,109 @@
       <div class="brand">
         <svg
           viewBox="0 0 40 40"
-          width="40"
+          width="36"
+          height="36"
           fill="none"
           stroke="currentColor"
           stroke-width="4.5"
           stroke-linecap="round"
+          aria-hidden="true"
         >
-          <path d="M5 17v6m7-13v20m8-25v30m8-22v14m7-10v6" /></svg
-        >koto
+          <path d="M5 17v6m7-13v20m8-25v30m8-22v14m7-10v6" />
+        </svg>
+        <span>koto</span>
       </div>
-      <span class="chip">Studio</span
-      ><a href="https://github.com/NikitHamal/koto">GitHub ↗</a>
+      <span class="chip">
+        <span class="material-symbols-rounded icon-sm" aria-hidden="true">graphic_eq</span>
+        Studio
+      </span>
+      <a
+        class="gh-link"
+        href="https://github.com/NikitHamal/koto"
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Koto on GitHub"
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path
+            d="M12 1.27a11 11 0 0 0-3.48 21.46c.55.1.73-.24.73-.53v-1.85c-3.03.66-3.67-1.45-3.67-1.45-.5-1.25-1.2-1.59-1.2-1.59-.98-.67.07-.66.07-.66 1.08.08 1.65 1.11 1.65 1.11.97 1.65 2.53 1.17 3.15.9.1-.7.38-1.17.68-1.44-2.42-.28-4.96-1.21-4.96-5.4 0-1.19.43-2.17 1.12-2.93-.11-.28-.49-1.39.1-2.89 0 0 .92-.29 3 1.12a10.42 10.42 0 0 1 5.47 0c2.08-1.41 3-1.12 3-1.12.59 1.5.22 2.61.11 2.89.7.76 1.12 1.74 1.12 2.93 0 4.2-2.55 5.12-4.98 5.39.39.34.74 1 .74 2.02v3c0 .29.19.63.74.52A11 11 0 0 0 12 1.27Z"
+          />
+        </svg>
+        <span>GitHub</span>
+      </a>
     </header>
+
     <main>
       <aside>
         <div class="row">
-          <h2>Scene library</h2>
+          <h2 class="heading-icon">
+            <span class="material-symbols-rounded" aria-hidden="true">library_music</span>
+            Scene library
+          </h2>
           <span class="chip" id="count"></span>
         </div>
         <nav id="library" aria-label="Examples"></nav>
-        <div id="planner" hidden>
-          <h2>Text to sound</h2>
-          <textarea
-            aria-label="Prompt"
-            id="prompt"
-            placeholder="Six slow footsteps, then a door slam"
-          ></textarea
-          ><button id="plan">Plan scene</button>
-        </div>
       </aside>
+
       <article>
+        <section class="prompt-card" id="planner">
+          <div class="row prompt-head">
+            <h2 class="heading-icon">
+              <span class="material-symbols-rounded accent" aria-hidden="true">auto_awesome</span>
+              Text to sound
+            </h2>
+            <span class="dim">Live physics synthesis · WASM</span>
+          </div>
+          <div class="prompt-bar">
+            <textarea
+              aria-label="Sound prompt"
+              id="prompt"
+              rows="2"
+              placeholder="Describe any SFX: e.g. Six slow footsteps on gravel, then a heavy wooden door slam"
+            ></textarea>
+            <button id="plan" class="primary">
+              <span class="material-symbols-rounded filled" aria-hidden="true">bolt</span>
+              <span>Generate</span>
+            </button>
+          </div>
+          <div class="chips" id="quickPrompts" aria-label="Quick prompts">
+            <button type="button" class="prompt-chip" data-prompt="Six slow footsteps on gravel, then a heavy wooden door slam">
+              Footsteps + door slam
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="Heavy rain on a metal roof with distant thunder, 8s loop">
+              Rain &amp; thunder loop
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="Fast jet flyby from left to right">
+              Jet flyby
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="Deep D3 church bell in a cathedral with a D minor stinger">
+              Cathedral bell
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="Crackling campfire with gentle wind, 6s loop">
+              Campfire loop
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="Sci-fi riser into a massive sub drop and explosion">
+              Riser + explosion
+            </button>
+          </div>
+        </section>
+
         <section class="deck">
           <div class="row">
-            <small id="category">Procedural SFX</small
-            ><span class="dim">48 kHz · Stereo</span>
+            <small id="category">Procedural SFX</small>
+            <span class="dim">48 kHz · Stereo</span>
           </div>
           <h1 id="name">Sound studio</h1>
           <div class="row views">
-            <button id="waveTab" aria-pressed="true">Waveform</button
-            ><button id="specTab" aria-pressed="false">Spectrogram</button
-            ><output id="time">0.00 s</output>
+            <button id="waveTab" aria-pressed="true">
+              <span class="material-symbols-rounded icon-sm" aria-hidden="true">graphic_eq</span>
+              Waveform
+            </button>
+            <button id="specTab" aria-pressed="false">
+              <span class="material-symbols-rounded icon-sm" aria-hidden="true">equalizer</span>
+              Spectrogram
+            </button>
+            <output id="time">0.00 s</output>
           </div>
           <div class="chart">
             <canvas
@@ -58,8 +127,8 @@
               width="1600"
               height="440"
               aria-label="Audio waveform"
-            ></canvas
-            ><canvas
+            ></canvas>
+            <canvas
               id="spec"
               width="1200"
               height="420"
@@ -79,59 +148,65 @@
           <div id="scale" class="row"></div>
           <div class="row transport">
             <button class="primary" id="play" disabled>
-              <svg viewBox="0 0 24 24">
-                <path
-                  fill="currentColor"
-                  stroke="none"
-                  d="M6 3v18l15-9Z"
-                /></svg
-              >Play</button
-            ><button aria-label="Stop" id="stop">
-              <svg viewBox="0 0 24 24">
-                <rect
-                  x="5"
-                  y="5"
-                  width="14"
-                  height="14"
-                  rx="2"
-                  fill="currentColor"
-                />
-              </svg></button
-            ><button id="loop" aria-label="Loop" aria-pressed="false">
-              <svg viewBox="0 0 24 24">
-                <path
-                  d="M3 12V9a3 3 0 013-3h13l-3-3m3 3-3 3m5 3v3a3 3 0 01-3 3H5l3-3m-3 3 3 3"
-                />
-              </svg></button
-            ><button id="dl" disabled>
-              <svg viewBox="0 0 24 24">
-                <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg
-              >Export WAV
+              <span class="material-symbols-rounded filled" aria-hidden="true">play_arrow</span>
+              <span>Play</span>
+            </button>
+            <button aria-label="Stop" id="stop" title="Stop">
+              <span class="material-symbols-rounded filled" aria-hidden="true">stop</span>
+            </button>
+            <button id="loop" aria-label="Loop" aria-pressed="false" title="Toggle loop">
+              <span class="material-symbols-rounded" aria-hidden="true">repeat</span>
+            </button>
+            <button id="variant" aria-label="New seed variant" title="Render a new seed variant" disabled>
+              <span class="material-symbols-rounded" aria-hidden="true">casino</span>
+              <span class="hide-xs">Variant</span>
+            </button>
+            <button id="dl" disabled>
+              <span class="material-symbols-rounded" aria-hidden="true">download</span>
+              <span>Export WAV</span>
             </button>
           </div>
         </section>
+
         <div id="stats"></div>
         <div role="status" id="status">Loading the WebAssembly engine…</div>
+
         <details>
-          <summary>Scene editor</summary>
+          <summary>
+            <span class="material-symbols-rounded icon-sm" aria-hidden="true">tune</span>
+            Scene &amp; render graph editor
+          </summary>
           <div class="row views">
-            <button id="tabScene">Scene</button
-            ><button id="tabGraph" aria-pressed="true">Render graph</button>
+            <button id="tabScene" aria-pressed="true">
+              <span class="material-symbols-rounded icon-sm" aria-hidden="true">edit_note</span>
+              Scene DSL
+            </button>
+            <button id="tabGraph" aria-pressed="false">
+              <span class="material-symbols-rounded icon-sm" aria-hidden="true">code</span>
+              Render graph
+            </button>
           </div>
           <textarea
             id="scene"
             aria-label="Scene JSON"
-            hidden
             spellcheck="false"
-            readonly
-          ></textarea
-          ><textarea
+          ></textarea>
+          <textarea
             id="graph"
             aria-label="Render graph JSON"
+            hidden
             spellcheck="false"
-          ></textarea
-          ><button id="compile" hidden>Compile scene</button
-          ><button id="render" class="primary">Render graph</button>
+          ></textarea>
+          <div class="row editor-actions">
+            <button id="compile" class="primary">
+              <span class="material-symbols-rounded filled" aria-hidden="true">play_circle</span>
+              <span>Compile &amp; render scene</span>
+            </button>
+            <button id="render" class="primary" hidden>
+              <span class="material-symbols-rounded filled" aria-hidden="true">play_circle</span>
+              <span>Render graph</span>
+            </button>
+          </div>
         </details>
       </article>
     </main>

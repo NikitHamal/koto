@@ -10,12 +10,12 @@ from . import audit_audio, render, write_wav
 
 DEMOS: dict[str, dict] = {
     "doppler_flyby": {
-        "seed": 11, "room": {"rt60_s": 0.6, "wet_db": -22, "size": 2.0}, "master": {"preset": "game"},
+        "seed": 11, "duration_s": 3.2, "room": {"rt60_s": 0.55, "wet_db": -22, "size": 2.0}, "master": {"preset": "game"},
         "events": [
-            {"id": "air", "sound": "whoosh", "at_s": 0.0, "duration_s": 3.0, "params": {"speed": 0.9, "tone": 0.4}, "gain_db": -3,
-             "spatial": {"x": [{"t": 0, "v": -90}, {"t": 3, "v": 90}], "y": 7, "z": 3}},
-            {"id": "whine", "sound": "riser", "at_s": 0.0, "duration_s": 3.0, "pitch": 330, "params": {"octaves": 1.0}, "gain_db": -2,
-             "spatial": {"x": [{"t": 0, "v": -90}, {"t": 3, "v": 90}], "y": 7, "z": 3}},
+            {"id": "air", "sound": "whoosh", "at_s": 0.0, "duration_s": 3.0, "params": {"speed": 0.9, "tone": 0.48}, "gain_db": -1,
+             "spatial": {"x": [{"t": 0, "v": -55}, {"t": 3, "v": 55}], "y": 5.5, "z": 2.5}},
+            {"id": "engine", "sound": "mechanical", "at_s": 0.0, "duration_s": 3.0, "pitch": 135, "params": {"kind": "motor"}, "gain_db": -3,
+             "spatial": {"x": [{"t": 0, "v": -55}, {"t": 3, "v": 55}], "y": 5.5, "z": 2.5}},
         ]},
     "footsteps_to_door_slam": {
         "seed": 5, "duration_s": None, "room": {"rt60_s": 0.9, "wet_db": -16, "size": 1.4}, "master": {"preset": "game"},
