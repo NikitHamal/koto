@@ -39,8 +39,8 @@
   "stereo_width": 0.001
  },
  "render": {
-  "wall_ms": 17.5,
-  "rtf": 0.00431,
+  "wall_ms": 16.5,
+  "rtf": 0.00407,
   "sha": "8ac07e316623b98c"
  }
 }

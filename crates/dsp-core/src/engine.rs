@@ -34,6 +34,7 @@ fn d_cut() -> f32 { 1000.0 }
 fn d_send() -> f32 { -16.0 }
 fn d_dur() -> f32 { 0.5 }
 fn d_sr() -> u32 { SAMPLE_RATE }
+fn yes() -> bool { true }
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -69,6 +70,8 @@ pub struct VoiceSpec {
     #[serde(default)] pub auto: AutoSpec,
     #[serde(default)] pub spatial: Option<SpatialSpec>,
     #[serde(default = "d_send")] pub send_db: f32,
+    /// Simple constant-power pan (-1 left .. +1 right) used when no `spatial` block is given.
+    #[serde(default)] pub pan: f32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -79,6 +82,8 @@ pub struct SceneSpec {
     pub voices: Vec<VoiceSpec>,
     #[serde(default)] pub room: Option<RoomSpec>,
     #[serde(default)] pub master: MasterSpec,
+    /// Skip the post-master loudness report (saves ~1 ms per audio second).
+    #[serde(default = "yes")] pub analyze: bool,
 }
 
 pub struct Rendered { pub left: Vec<f32>, pub right: Vec<f32>, pub sample_rate: u32, pub analysis: Analysis }
@@ -109,6 +114,8 @@ fn render_voice(v: &VoiceSpec, idx: usize, seed: u64, sr: f32, l: &mut [f32], r:
     let send_g = db_to_lin(clampf(v.send_db, -120.0, 24.0, -120.0));
     let (fade_in, fade_out) = match v.exciter { ExciterSpec::Impulse { .. } => (false, false), ExciterSpec::NoiseBurst { .. } => (false, true), _ => (true, true) };
     let fo = (480.min(n_src / 2)).max(1);
+    let pphi = (clampf(v.pan, -1.0, 1.0, 0.0) + 1.0) * PI * 0.25;
+    let (pgl, pgr) = (m::cos(pphi) * 1.414_213_6, m::sin(pphi) * 1.414_213_6);
     let (mut amp, mut step) = (db_to_lin(v.auto.gain_db.eval(0.0)), 0.0f32);
     for i in 0..n_total {
         let o = start + i;
@@ -143,7 +150,7 @@ fn render_voice(v: &VoiceSpec, idx: usize, seed: u64, sr: f32, l: &mut [f32], r:
         y = sane(y * amp * gain0);
         if i + 240 > n_total { y *= (n_total - i) as f32 / 240.0; }
         send[o] += y * send_g;
-        let (yl, yr) = match spat.as_mut() { Some(s) => s.tick(y), None => (y, y) };
+        let (yl, yr) = match spat.as_mut() { Some(s) => s.tick(y), None => (y * pgl, y * pgr) };
         l[o] += yl; r[o] += yr;
     }
 }
@@ -174,7 +181,7 @@ pub fn render_scene(spec: &SceneSpec) -> Result<Rendered, KotoError> {
     if let Some((target, ceil)) = spec.master.resolve() {
         master::master(&mut l, &mut r, target, ceil, spec.master.max_boost_db.unwrap_or(48.0), sr);
     }
-    let analysis = master::analyze(&l, &r);
+    let analysis = if spec.analyze { master::analyze(&l, &r) } else { Analysis::default() };
     Ok(Rendered { left: l, right: r, sample_rate: SAMPLE_RATE, analysis })
 }
 

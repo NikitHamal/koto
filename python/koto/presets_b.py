@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from .presets_a import MODAL, NOISE
-from .presets_core import Ctx, curve, note_hz, preset, voice
+from .presets_core import Ctx, curve, note_hz, preset, voice, wide
 
 
 @preset("whoosh", "Air movement past the listener; pair with a spatial trajectory for a flyby.", speed="0..1", tone="0..1 (dark..bright)")
@@ -42,7 +42,7 @@ def ui(c: Ctx):
 def rain(c: Ctx):
     d, it = c.duration or 6.0, c.f("intensity", 0.6, 0.0, 1.0)
     s = c.p("surface", "metal")
-    rate = 80 + 700 * it
+    rate = (80 + 700 * it) * 0.5  # wide() doubles the voices
     body = {"metal": MODAL("metal", 1100, 0.18, 10, 0.6), "glass": MODAL("glass", 2200, 0.14, 8, 0.6), "roof": MODAL("plastic", 700, 0.08, 6, 0.5), "leaves": None, "water": None}[s]
     vs = []
     if s == "water":
@@ -51,14 +51,14 @@ def rain(c: Ctx):
         vs.append(voice({"type": "granular", "rate": rate, "jitter": 1.0, "amp_var": 0.9, "grain_s": 0.003}, dur=d, gain=-14 if body else -20, body=body,
                         filt=None if body else {"mode": "bandpass", "cutoff_hz": 4500, "q": 0.5}, send=-14))
     vs.append(voice({"type": "turbulence", "center_hz": 6500, "q": 0.35, "gust": 0.2, "amp": 0.5}, dur=d, gain=-24 + 8 * it, send=-20))
-    return vs, d + 0.1
+    return wide(vs), d + 0.1
 
 
 @preset("wind", "Turbulent airflow bed with slow gusts.", strength="0..1")
 def wind(c: Ctx):
     d, st = c.duration or 6.0, c.f("strength", 0.5, 0, 1)
-    return [voice({"type": "turbulence", "center_hz": 380 + 500 * st, "q": 2.2, "gust": 0.7, "amp": 1.0}, dur=d, gain=-8,
-                  auto={"gain_db": curve((0, -14), (d * 0.35, 0 - 6 * (1 - st), "ease_in_out"), (d * 0.7, -10, "ease_in_out"), (d, -16, "ease_in_out"))}, send=-16)], d + 0.05
+    return wide([voice({"type": "turbulence", "center_hz": 380 + 500 * st, "q": 2.2, "gust": 0.7, "amp": 1.0}, dur=d, gain=-8,
+                  auto={"gain_db": curve((0, -14), (d * 0.35, 0 - 6 * (1 - st), "ease_in_out"), (d * 0.7, -10, "ease_in_out"), (d, -16, "ease_in_out"))}, send=-16)]), d + 0.05
 
 
 @preset("bell", "Tuned bell / struck bar from partial tables (hum, prime, tierce, quint, nominal).", pitch="note e.g. D3", timbre="bell|bar|glass")
@@ -143,8 +143,8 @@ def water(c: Ctx):
 @preset("fire", "Fire: roar + crackle impacts of burning wood.", intensity="0..1")
 def fire(c: Ctx):
     d, it = c.duration or 5.0, c.f("intensity", 0.5, 0, 1)
-    return [voice({"type": "turbulence", "center_hz": 220, "q": 0.9, "gust": 0.8, "amp": 0.7}, dur=d, gain=-12),
-            voice({"type": "granular", "rate": 8 + 45 * it, "jitter": 1.0, "amp_var": 0.95, "grain_s": 0.002}, dur=d, gain=-12, body=MODAL("wood", 1500, 0.05, 6, 0.8), send=-20)], d + 0.1
+    return wide([voice({"type": "turbulence", "center_hz": 220, "q": 0.9, "gust": 0.8, "amp": 0.7}, dur=d, gain=-12),
+            voice({"type": "granular", "rate": 8 + 45 * it, "jitter": 1.0, "amp_var": 0.95, "grain_s": 0.002}, dur=d, gain=-12, body=MODAL("wood", 1500, 0.05, 6, 0.8), send=-20)]), d + 0.1
 
 
 @preset("thunder", "Distant thunder: slow brown-noise rumble with rolling envelope.", distance_m="50..3000")

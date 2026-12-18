@@ -50,7 +50,10 @@ pub fn next_prime(mut n: usize) -> usize { while !is_prime(n) { n += 1; } n }
 /// (|error| < 6e-8). Pure arithmetic: fast, branch-light and identical on all targets.
 #[inline]
 pub fn fast_sin_cycles(p: f32) -> f32 {
-    let mut x = (p - (p + 0.5).floor()) * TAU; // [-pi, pi)
+    let q = p + 0.5;
+    let i = q as i32; // truncation; adjust to floor for negatives (avoids a libm call on baseline x86-64)
+    let fl = (i - (q < i as f32) as i32) as f32;
+    let mut x = (p - fl) * TAU; // [-pi, pi)
     if x > PI * 0.5 { x = PI - x } else if x < -PI * 0.5 { x = -PI - x }
     let x2 = x * x;
     x * (1.0 + x2 * (-1.0 / 6.0 + x2 * (1.0 / 120.0 + x2 * (-1.0 / 5040.0 + x2 * (1.0 / 362_880.0 + x2 * (-1.0 / 39_916_800.0))))))
@@ -66,3 +69,6 @@ mod tests {
         assert!(worst < 2e-6, "{worst}");
     }
 }
+
+/// Floor for non-negative values via truncation (no libm call).
+#[inline] pub fn ffloor_pos(x: f32) -> f32 { (x as u32) as f32 }

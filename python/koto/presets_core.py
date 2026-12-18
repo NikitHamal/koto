@@ -82,3 +82,13 @@ def preset(name: str, doc: str, **param_doc: str):
         return fn
 
     return deco
+
+
+def wide(vs: list[dict]) -> list[dict]:
+    """Decorrelated stereo bed: each voice is duplicated on both sides (independent RNG streams, no Doppler/air filter)."""
+    out = []
+    for v in vs:
+        for side, pan in (("L", -0.8), ("R", 0.8)):
+            w = {**v, "id": f"{v.get('id', '')}{side}", "gain_db": v["gain_db"] - 3.0, "pan": pan}
+            out.append(w)
+    return out

@@ -5,42 +5,42 @@
  "warnings": [],
  "signal": {
   "duration_s": 8.0,
-  "true_peak_dbtp": -4.93,
-  "sample_peak_db": -4.93,
+  "true_peak_dbtp": -4.86,
+  "sample_peak_db": -5.02,
   "clipped_samples": 0,
-  "dc_offset": 0.0001,
-  "click_score": 0.122,
+  "dc_offset": 6e-05,
+  "click_score": 0.1,
   "pre_onset_silence_ms": 0.0,
   "tail_silence_ms": 0.0
  },
  "perceptual": {
   "integrated_lufs": -16.0,
-  "loudness_range_lu": 0.28,
-  "short_term_max_lufs": -15.93,
-  "momentary_max_lufs": -14.9,
+  "loudness_range_lu": 0.37,
+  "short_term_max_lufs": -15.76,
+  "momentary_max_lufs": -15.04,
   "spectral_centroid": {
-   "mean_hz": 3889.2817298632026,
+   "mean_hz": 4200.357361948373,
    "trend": "steady",
-   "slope_oct_per_s": -0.0014128508135900688,
+   "slope_oct_per_s": 0.00035224285104468606,
    "trajectory_hz": [
-    4375.2,
-    4031.5,
-    3815.9,
-    3719.8,
-    3760.2,
-    4019.9,
-    3768.8,
-    3752.6
+    4167.0,
+    4409.8,
+    3810.4,
+    3802.4,
+    3999.3,
+    4149.8,
+    4306.7,
+    4159.0
    ]
   },
-  "onset_rise_ms": 41.9,
-  "onset_steepness_db_per_ms": 31.37,
-  "stereo_correlation": 1.0,
-  "stereo_width": 0.008
+  "onset_rise_ms": 4.02,
+  "onset_steepness_db_per_ms": 25.82,
+  "stereo_correlation": 0.295,
+  "stereo_width": 0.738
  },
  "render": {
-  "wall_ms": 81.4,
-  "rtf": 0.01017,
-  "sha": "00f82d42e0d1d750"
+  "wall_ms": 105.8,
+  "rtf": 0.01322,
+  "sha": "a5ca7c9eb2a8bbd0"
  }
 }

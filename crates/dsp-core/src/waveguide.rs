@@ -56,7 +56,7 @@ impl Waveguide {
         let mut i0 = rp as usize;
         if i0 >= n { i0 -= n; }
         let i1 = if i0 + 1 >= n { 0 } else { i0 + 1 };
-        let fr = rp - rp.floor();
+        let fr = rp - (rp as u32) as f32;
         let out = self.buf[i0] * (1.0 - fr) + self.buf[i1] * fr;
         let g = self.g;
         self.lp = flush((1.0 - self.damp) * out + self.damp * self.lp);

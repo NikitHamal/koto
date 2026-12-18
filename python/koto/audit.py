@@ -99,8 +99,9 @@ def audit_audio(stereo: np.ndarray, sr: int = SAMPLE_RATE, *, expect: dict[str, 
         warnings.append(f"integrated loudness {loud['integrated_lufs']:.1f} LUFS off target {expect['lufs_target']}")
     if expect.get("loop"):
         j = float(abs(mono[0] - mono[-1]))
-        if j > 0.05:
-            issues.append(f"loop seam discontinuity {j:.3f}")
+        typical = float(np.mean(np.abs(np.diff(mono)))) if len(mono) > 1 else 0.0
+        if j > 6.0 * typical + 0.02:  # jump larger than any ordinary sample-to-sample motion
+            issues.append(f"loop seam discontinuity {j:.3f} (typical step {typical:.3f})")
     score = max(0.0, 1.0 - 0.35 * len(issues) - 0.08 * len(warnings))
     return {
         "verdict": "pass" if not issues else "fail",

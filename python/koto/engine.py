@@ -20,8 +20,15 @@ class Audio:
     left: np.ndarray
     right: np.ndarray
     sample_rate: int
-    analysis: dict[str, float]
+    _analysis: dict[str, float]
     hash_hex: str
+
+    @property
+    def analysis(self) -> dict[str, float]:
+        """BS.1770 loudness / LRA / true-peak (computed on first access)."""
+        if not self._analysis:
+            self._analysis = analyze_loudness(self.stereo)
+        return self._analysis
 
     @property
     def stereo(self) -> np.ndarray:
@@ -34,12 +41,12 @@ class Audio:
 
 def render_graph(graph: dict[str, Any]) -> Audio:
     """Render a *flat render graph* (see docs/architecture.md) with the Rust core."""
-    left, right, sr, analysis, h = _native.render_json(json.dumps(graph, separators=(",", ":")))
+    left, right, sr, analysis, h = _native.render_json(json.dumps({"analyze": False, **graph}, separators=(",", ":")))
     return Audio(
         np.frombuffer(left, dtype="<f4").copy(),
         np.frombuffer(right, dtype="<f4").copy(),
         sr,
-        json.loads(analysis),
+        {},
         f"{h:016x}",
     )
 

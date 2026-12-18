@@ -35,6 +35,11 @@ impl SpatialSpec {
             (self.az_deg.eval(t), self.el_deg.eval(t), self.dist_m.eval(t).clamp(0.1, 340.0))
         }
     }
+    /// True when the source never moves (all parameters constant), so gains/filters are computed once.
+    pub fn is_static(&self) -> bool {
+        let c = |p: &Option<Param>| p.as_ref().map_or(true, |p| p.is_const());
+        self.az_deg.is_const() && self.el_deg.is_const() && self.dist_m.is_const() && c(&self.x) && c(&self.y) && c(&self.z)
+    }
     /// Closest approach over the trajectory (sampled), for causal Doppler referencing.
     pub fn min_dist(&self, dur: f32) -> f32 {
         (0..=256).map(|i| self.position(dur * i as f32 / 256.0).2).fold(f32::MAX, f32::min)
@@ -58,6 +63,8 @@ pub struct Spatializer {
     g: (f32, f32, f32, f32), // L gain, R gain, delay samples, itd samples (signed: >0 delays left)
     air_on: bool,
     dop: bool,
+    is_static: bool,
+    ready: bool,
 }
 
 impl Spatializer {
@@ -66,12 +73,14 @@ impl Spatializer {
         let max_delay = if spec.doppler { ((spec.max_dist(dur) - dmin) / SPEED_OF_SOUND * sr) as usize + 8 } else { 8 };
         Self { delay: vec![0.0; max_delay + 4], w: 0, itd_l: vec![0.0; 64], itd_r: vec![0.0; 64], iw: 0,
                air: OnePole::lowpass(20000.0, sr), near: OnePole::lowpass(20000.0, sr), far: OnePole::lowpass(20000.0, sr),
-               dmin, sr, g: (0.7, 0.7, 0.0, 0.0), air_on: spec.air_absorption, dop: spec.doppler }
+               dmin, sr, g: (0.7, 0.7, 0.0, 0.0), air_on: spec.air_absorption, dop: spec.doppler, is_static: spec.is_static(), ready: false }
     }
     pub fn max_extra_samples(&self) -> usize { self.delay.len() }
 
     /// Control-rate update from the spec at local time `t`.
     pub fn update(&mut self, spec: &SpatialSpec, t: f32) {
+        if self.is_static && self.ready { return; }
+        self.ready = true;
         let (az, el, d) = spec.position(t);
         let a = az * PI / 180.0;
         let lat = m::sin(a); // -1 (left) .. +1 (right)
@@ -110,13 +119,13 @@ impl Spatializer {
             let d = d.clamp(0.0, 60.0);
             let p = iw as f32 - d;
             let p = if p < 0.0 { p + 64.0 } else { p };
-            let i = p as usize % 64;
-            let f = p - p.floor();
-            buf[i] * (1.0 - f) + buf[(i + 1) % 64] * f
+            let i = (p as usize) & 63;
+            let f = p - (p as u32) as f32;
+            buf[i] * (1.0 - f) + buf[(i + 1) & 63] * f
         };
         let l = rd(&self.itd_l, self.iw, if it > 0.0 { it } else { 0.0 });
         let r = rd(&self.itd_r, self.iw, if it < 0.0 { -it } else { 0.0 });
-        self.iw = (self.iw + 1) % 64;
+        self.iw = (self.iw + 1) & 63;
         let (l, r) = if it > 0.0 { (self.far.tick(l), self.near.tick(r)) } else { (self.near.tick(l), self.far.tick(r)) };
         (l * self.g.0, r * self.g.1)
     }
