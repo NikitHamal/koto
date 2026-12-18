@@ -23,3 +23,7 @@ Tools: `describe_dsl`, `plan_scene`, `render_scene`, `edit_scene_diff`, `render_
 `perceptual`: `integrated_lufs`, `loudness_range_lu`, `short_term_max_lufs`, `momentary_max_lufs`, `spectral_centroid{mean_hz,trend,slope_oct_per_s,trajectory_hz[8]}`,
 `onset_rise_ms`, `onset_steepness_db_per_ms`, `stereo_correlation`, `stereo_width`.
 `expect` relaxes checks that are intentional: `{"transient": false}` makes clicks failures, `{"max_pre_onset_ms": 1500}` for risers/flybys, `{"loop": true}` checks the seam, `{"lufs_target": -16}`.
+
+### Patch behavior
+
+Use `add` for an absent optional property, such as an event's first `gain_db`. `replace` and `remove` require existing targets. Array indices are zero-based; `add` permits an index equal to the length or `-` to append. Use `~1` for a slash and `~0` for a tilde inside a field name. Only non-root paths are supported. Invalid operations return `bad_patch` without changing the input scene.

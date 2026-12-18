@@ -26,7 +26,7 @@ def test_mcp_stdio_end_to_end(tmp_path):
         assert "footstep" in d["sounds"] and "schema" in d
         r = call(4, "render_scene", {"scene": SCENE})
         assert r["status"] == "ok" and r["audit"]["verdict"] == "pass" and os.path.exists(r["wav_path"])
-        e = call(5, "edit_scene_diff", {"scene": SCENE, "ops": [{"op": "replace", "path": "/events/1/gain_db", "value": -12}]})
+        e = call(5, "edit_scene_diff", {"scene": SCENE, "ops": [{"op": "add", "path": "/events/1/gain_db", "value": -12}]})
         assert e["status"] == "ok" and "delta" in e and e["scene"]["events"][1]["gain_db"] == -12
         v = call(6, "render_variants", {"scene": SCENE, "n": 3})
         assert len(v["variants"]) == 3 and v["best_seed"] is not None
@@ -70,3 +70,19 @@ def test_pages_assets_match_studio():
     previews = json.loads((docs / 'examples/previews.json').read_text())
     assert [p['id'] for p in previews] == list(DEMOS)
     assert all(len(p['peaks']) == 20 and float(p['duration']) > 0 for p in previews)
+
+
+@pytest.mark.parametrize('path', ['events/0', '/events/-1', '/events/01', '/events/9',
+                                 '/events/0/missing', '/events/0/bad~2', ''])
+def test_bad_patch_is_atomic(path):
+    response = tools.edit_scene_diff(SCENE, [{'op': 'replace', 'path': '/seed', 'value': 9},
+                                            {'op': 'replace', 'path': path, 'value': 1}], False)
+    assert response['status'] == 'bad_patch'
+    assert SCENE['seed'] == 3
+
+
+def test_patch_escaped_keys_and_append_bounds():
+    updated = tools.apply_ops({'a/b': {'~': []}}, [{'op': 'add', 'path': '/a~1b/~0/0', 'value': 4}])
+    assert updated == {'a/b': {'~': [4]}}
+    with pytest.raises(ValueError):
+        tools.apply_ops(SCENE, [{'op': 'add', 'path': '/events/12', 'value': {}}])

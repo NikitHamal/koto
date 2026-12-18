@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import re
 import json
 import os
 import tempfile
@@ -82,28 +83,44 @@ def render_scene(scene: dict[str, Any], expect: dict | None = None, include_audi
     return res
 
 
-def _pointer(doc: Any, path: str):
-    parts = [p.replace("~1", "/").replace("~0", "~") for p in path.lstrip("/").split("/")] if path else []
-    for p in parts[:-1]:
-        doc = doc[int(p)] if isinstance(doc, list) else doc[p]
-    return doc, (parts[-1] if parts else None)
+def _key(parent, token: str, adding: bool = False):
+    if isinstance(parent, dict):
+        if not adding and token not in parent:
+            raise ValueError(f"missing field {token!r}; use add to create it")
+        return token
+    if not isinstance(parent, list):
+        raise ValueError("path enters a scalar")
+    if adding and token == "-":
+        return len(parent)
+    if not re.fullmatch(r"0|[1-9][0-9]*", token):
+        raise ValueError(f"invalid array index {token!r}")
+    index = int(token)
+    if index >= len(parent) + int(adding):
+        raise ValueError(f"array index {index} out of range")
+    return index
 
 
 def apply_ops(scene: dict[str, Any], ops: list[dict]) -> dict[str, Any]:
-    """RFC 6902 subset: add / replace / remove."""
-    s = copy.deepcopy(scene)
+    """Atomic RFC 6902 subset for fields within a scene."""
+    result = copy.deepcopy(scene)
     for op in ops:
-        parent, key = _pointer(s, op["path"])
-        k = int(key) if isinstance(parent, list) and key not in ("-", None) else key
-        if op["op"] == "remove":
-            del parent[k]
-        elif op["op"] == "replace":
-            parent[k] = op["value"]
-        elif op["op"] == "add":
-            parent.append(op["value"]) if k == "-" else parent.insert(k, op["value"]) if isinstance(parent, list) else parent.__setitem__(k, op["value"])
+        action, path = op["op"], op["path"]
+        if action not in ("remove", "replace", "add"):
+            raise ValueError(f"unsupported op {action!r}")
+        if not path.startswith("/") or re.search(r"~(?![01])", path):
+            raise ValueError("expected a non-root JSON pointer")
+        parts = [p.replace("~1", "/").replace("~0", "~") for p in path[1:].split("/")]
+        parent = result
+        for token in parts[:-1]:
+            parent = parent[_key(parent, token)]
+        key = _key(parent, parts[-1], action == "add")
+        if action == "remove":
+            del parent[key]
+        elif action == "add" and isinstance(parent, list):
+            parent.insert(key, copy.deepcopy(op["value"]))
         else:
-            raise ValueError(f"unsupported op {op['op']!r}")
-    return s
+            parent[key] = copy.deepcopy(op["value"])
+    return result
 
 
 def edit_scene_diff(scene: dict[str, Any], ops: list[dict], render_after: bool = True, expect: dict | None = None) -> dict[str, Any]:
