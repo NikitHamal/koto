@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/dsp-core", "crates/dsp-py", "crates/dsp-wasm"]
+default-members = ["crates/dsp-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["NikitHamal <iamnikithamal@gmail.com>"]
+repository = "https://github.com/NikitHamal/koto"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false
+
+[profile.bench]
+inherits = "release"
