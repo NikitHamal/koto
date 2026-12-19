@@ -68,7 +68,16 @@
               <span class="material-symbols-rounded accent" aria-hidden="true">auto_awesome</span>
               Text to sound
             </h2>
-            <span class="dim">Live physics synthesis · WASM</span>
+            <div class="row views" role="group" aria-label="Synthesis engine">
+              <button type="button" id="modeNeural" aria-pressed="true" title="Client-side 8-step neural Text-to-Audio (INT8 ONNX)">
+                <span class="material-symbols-rounded icon-sm" aria-hidden="true">neurology</span>
+                Neural TTA
+              </button>
+              <button type="button" id="modeWasm" aria-pressed="false" title="Procedural physics DSP synthesizer (WASM)">
+                <span class="material-symbols-rounded icon-sm" aria-hidden="true">tune</span>
+                Physics WASM
+              </button>
+            </div>
           </div>
           <div class="prompt-bar">
             <textarea
@@ -83,23 +92,29 @@
             </button>
           </div>
           <div class="chips" id="quickPrompts" aria-label="Quick prompts">
+            <button type="button" class="prompt-chip" data-prompt="Himalayan bamboo flute Bansuri playing gentle melodic notes, solo bamboo flute">
+              Himalayan Bansuri
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="traditional Nepali Madal hand drum rhythm playing, clear folk percussion beat">
+              Nepali Madal
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="traditional Nepali Sarangi bowed string instrument melody, Himalayan folk music">
+              Nepali Sarangi
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="Nepali Himalayan singing bowl struck and resonating with warm bronze overtones">
+              Singing bowl
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="heavy Nepal monsoon rain pouring onto a corrugated tin metal roof">
+              Monsoon tin roof
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="glass bottle shattering on concrete floor">
+              Glass shatter
+            </button>
+            <button type="button" class="prompt-chip" data-prompt="crackling campfire wood burning at night">
+              Campfire
+            </button>
             <button type="button" class="prompt-chip" data-prompt="Six slow footsteps on gravel, then a heavy wooden door slam">
               Footsteps + door slam
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="Heavy rain on a metal roof with distant thunder, 8s loop">
-              Rain &amp; thunder loop
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="Fast jet flyby from left to right">
-              Jet flyby
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="Deep D3 church bell in a cathedral with a D minor stinger">
-              Cathedral bell
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="Crackling campfire with gentle wind, 6s loop">
-              Campfire loop
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="Sci-fi riser into a massive sub drop and explosion">
-              Riser + explosion
             </button>
           </div>
         </section>

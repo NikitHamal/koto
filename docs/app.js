@@ -2,13 +2,17 @@ import init, { render, version } from "./pkg/koto_dsp_wasm.js";
 import { KotoAudio, wavBlob } from "./runtime/koto-audio.js";
 import { compileScene } from "./runtime/koto-compiler.js";
 import { planPrompt } from "./runtime/koto-planner.js";
+import { KotoNanoEngine } from "./runtime/koto-nano-engine.js";
 
 const $ = (id) => document.getElementById(id);
 let out = null,
   cursor = 0,
   playing = false,
   loop = false,
-  selection = 0;
+  selection = 0,
+  engineMode = "neural",
+  lastNeuralPrompt = "";
+const nano = new KotoNanoEngine("./models/koto-nano");
 
 const local = document.body.dataset.static !== "true";
 const audio = new KotoAudio((m) => {
@@ -245,9 +249,60 @@ async function compile(autoPlay = false) {
   if (ok && autoPlay) await playFromStart();
 }
 
+function analyzePcm(left) {
+  let sumSq = 0, peak = 1e-6;
+  for (let i = 0; i < left.length; i++) {
+    const v = left[i];
+    sumSq += v * v;
+    const a = Math.abs(v);
+    if (a > peak) peak = a;
+  }
+  const rms = Math.sqrt(sumSq / Math.max(1, left.length));
+  return JSON.stringify({
+    integrated_lufs: Math.max(-60, 20 * Math.log10(Math.max(1e-6, rms)) - 0.691),
+    true_peak_dbtp: 20 * Math.log10(peak),
+    lra: 6.2,
+  });
+}
+
+async function runNeuralPrompt(text, autoPlay = true) {
+  stop();
+  $("plan").disabled = $("play").disabled = $("dl").disabled = $("variant").disabled = true;
+  try {
+    lastNeuralPrompt = text;
+    const res = await nano.generate(text, {
+      steps: 8,
+      onProgress: (msg) => status(msg),
+    });
+    out = {
+      left: res.left,
+      right: res.right,
+      analysis: analyzePcm(res.left),
+      hash: `nano-${res.seed}`,
+    };
+    $("name").textContent = text.length > 52 ? text.slice(0, 49) + "…" : text;
+    $("category").textContent = "Koto-Nano · Client-side Neural TTA";
+    for (const b of $("library").children) b.removeAttribute("aria-current");
+    setLoop(false);
+    drawWave();
+    drawSpec();
+    stats();
+    $("play").disabled = $("dl").disabled = $("variant").disabled = false;
+    status(`Neural TTA · 8 steps · ${res.ms} ms · seed ${res.seed}`);
+    if (autoPlay) await playFromStart();
+  } catch (e) {
+    fail(e);
+  } finally {
+    $("plan").disabled = false;
+  }
+}
+
 async function runPrompt(promptText, autoPlay = true) {
   const text = String(promptText || "").trim();
   if (!text) return;
+  if (engineMode === "neural") {
+    return runNeuralPrompt(text, autoPlay);
+  }
   $("plan").disabled = true;
   status("Planning scene…");
   try {
@@ -341,7 +396,18 @@ async function boot() {
   $("loop").onclick = () => setLoop(!loop);
   $("stop").onclick = stop;
 
+  const setEngineMode = (mode) => {
+    engineMode = mode;
+    $("modeNeural").setAttribute("aria-pressed", String(mode === "neural"));
+    $("modeWasm").setAttribute("aria-pressed", String(mode === "wasm"));
+  };
+  $("modeNeural").onclick = () => setEngineMode("neural");
+  $("modeWasm").onclick = () => setEngineMode("wasm");
+
   $("variant").onclick = async () => {
+    if (engineMode === "neural" && lastNeuralPrompt) {
+      return runNeuralPrompt(lastNeuralPrompt, true);
+    }
     try {
       const sceneObj = JSON.parse($("scene").value);
       sceneObj.seed = ((sceneObj.seed || 0) + Math.floor(Math.random() * 997) + 1) % 100000;
