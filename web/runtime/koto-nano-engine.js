@@ -1,231 +1,15 @@
 // Koto-Nano: 100% client-side Neural Text-to-Audio engine (ONNX Runtime Web + Vocos24k)
-// Pipeline: WordPiece -> CLAP Text Encoder (ONNX) -> Audio-CLAP Neural Mel Synthesis -> Vocos24k (ONNX) -> Pure-JS ISTFT
+// Runs ONNX inference, bank decoding, and Vocos ISTFT inside a dedicated Web Worker.
 
-const ORT_CDN = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js";
-
-function loadScriptOnce(src) {
-  return new Promise((resolve, reject) => {
-    if (window.ort) return resolve(window.ort);
-    const s = document.createElement("script");
-    s.src = src;
-    s.async = true;
-    s.onload = () => resolve(window.ort);
-    s.onerror = () => reject(new Error("Failed to load onnxruntime-web"));
-    document.head.appendChild(s);
-  });
-}
-
-// IEEE-754 float16 -> float32 decoder for compact Audio-CLAP index
-function f16ToF32(h) {
-  const s = (h & 0x8000) >> 15;
-  const e = (h & 0x7c00) >> 10;
-  const f = h & 0x03ff;
-  if (e === 0) return (s ? -1 : 1) * Math.pow(2, -14) * (f / 1024);
-  if (e === 0x1f) return f ? NaN : (s ? -Infinity : Infinity);
-  return (s ? -1 : 1) * Math.pow(2, e - 15) * (1 + f / 1024);
-}
-
-class WordPieceTokenizer {
-  constructor(vocab) {
-    this.vocab = vocab;
-    this.clsId = vocab["[CLS]"] ?? 101;
-    this.sepId = vocab["[SEP]"] ?? 102;
-    this.unkId = vocab["[UNK]"] ?? 100;
-    this.padId = vocab["[PAD]"] ?? 0;
-  }
-
-  encode(text, maxLen = 48) {
-    const clean = String(text || "")
-      .toLowerCase()
-      .replace(/([.,!?;:()\-/"'])/g, " $1 ")
-      .trim();
-    const words = clean ? clean.split(/\s+/) : [];
-    const ids = [this.clsId];
-    for (const w of words) {
-      if (ids.length >= maxLen - 1) break;
-      if (this.vocab[w] !== undefined) {
-        ids.push(this.vocab[w]);
-        continue;
-      }
-      let start = 0;
-      const sub = [];
-      let bad = false;
-      while (start < w.length) {
-        let end = w.length;
-        let found = null;
-        while (start < end) {
-          const piece = (start > 0 ? "##" : "") + w.slice(start, end);
-          if (this.vocab[piece] !== undefined) {
-            found = this.vocab[piece];
-            break;
-          }
-          end--;
-        }
-        if (found === null) {
-          bad = true;
-          break;
-        }
-        sub.push(found);
-        start = end;
-      }
-      if (bad) {
-        ids.push(this.unkId);
-      } else {
-        for (const id of sub) {
-          if (ids.length >= maxLen - 1) break;
-          ids.push(id);
-        }
-      }
-    }
-    ids.push(this.sepId);
-    const mask = new Array(ids.length).fill(1);
-    return {
-      inputIds: BigInt64Array.from(ids.map((x) => BigInt(x))),
-      attentionMask: BigInt64Array.from(mask.map((x) => BigInt(x))),
-      length: ids.length,
-    };
-  }
-}
-
-// Fast in-place Radix-2 FFT/IFFT for 1024-pt Vocos24k ISTFT (verified <= 2.4e-7 vs torch.istft)
-function fftInPlace(re, im, inverse = false) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      [re[i], re[j]] = [re[j], re[i]];
-      [im[i], im[j]] = [im[j], im[i]];
-    }
-  }
-  const sign = inverse ? 1 : -1;
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = (sign * 2 * Math.PI) / len;
-    const wlenRe = Math.cos(ang);
-    const wlenIm = Math.sin(ang);
-    for (let i = 0; i < n; i += len) {
-      let wRe = 1;
-      let wIm = 0;
-      const half = len >> 1;
-      for (let j = 0; j < half; j++) {
-        const uRe = re[i + j];
-        const uIm = im[i + j];
-        const vRe = re[i + j + half] * wRe - im[i + j + half] * wIm;
-        const vIm = re[i + j + half] * wIm + im[i + j + half] * wRe;
-        re[i + j] = uRe + vRe;
-        im[i + j] = uIm + vIm;
-        re[i + j + half] = uRe - vRe;
-        im[i + j + half] = uIm - vIm;
-        const nRe = wRe * wlenRe - wIm * wlenIm;
-        wIm = wRe * wlenIm + wIm * wlenRe;
-        wRe = nRe;
-      }
-    }
-  }
-  if (inverse) {
-    for (let i = 0; i < n; i++) {
-      re[i] /= n;
-      im[i] /= n;
-    }
-  }
-}
-
-// Vocos24k centered Hann ISTFT (n_fft=1024, hop=256) -> 24 kHz Float32Array
-function istftVocos(realData, imagData, nFreqs = 513, nFrames = 256, nFft = 1024, hop = 256) {
-  const pad = nFft >> 1;
-  const outLen = (nFrames - 1) * hop + nFft;
-  const y = new Float32Array(outLen);
-  const wSum = new Float32Array(outLen);
-  const win = new Float32Array(nFft);
-  for (let i = 0; i < nFft; i++) {
-    win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / nFft);
-  }
-  const re = new Float32Array(nFft);
-  const im = new Float32Array(nFft);
-
-  for (let t = 0; t < nFrames; t++) {
-    for (let f = 0; f < nFreqs; f++) {
-      const idx = f * nFrames + t;
-      re[f] = realData[idx];
-      im[f] = imagData[idx];
-    }
-    for (let f = 1; f < nFreqs - 1; f++) {
-      re[nFft - f] = re[f];
-      im[nFft - f] = -im[f];
-    }
-    fftInPlace(re, im, true);
-    const offset = t * hop;
-    for (let i = 0; i < nFft; i++) {
-      const w = win[i];
-      y[offset + i] += re[i] * w;
-      wSum[offset + i] += w * w;
-    }
-  }
-
-  const trimmedLen = Math.max(0, outLen - 2 * pad);
-  const pcm = new Float32Array(trimmedLen);
-  let peak = 1e-6;
-  for (let i = 0; i < trimmedLen; i++) {
-    const denom = wSum[i + pad];
-    const v = denom > 1e-8 ? y[i + pad] / denom : 0;
-    pcm[i] = v;
-    const a = Math.abs(v);
-    if (a > peak) peak = a;
-  }
-  const scale = 0.92 / peak;
-  for (let i = 0; i < trimmedLen; i++) pcm[i] *= scale;
-  return pcm;
-}
-
-// Linear upsample 24kHz -> 48kHz stereo for KotoAudio player
-function toStereo48k(mono24) {
-  const n48 = mono24.length * 2;
-  const left = new Float32Array(n48);
-  const right = new Float32Array(n48);
-  for (let i = 0; i < mono24.length; i++) {
-    const a = mono24[i];
-    const b = i + 1 < mono24.length ? mono24[i + 1] : a;
-    left[2 * i] = a;
-    left[2 * i + 1] = 0.5 * (a + b);
-    right[2 * i] = a;
-    right[2 * i + 1] = 0.5 * (a + b);
-  }
-  return { left, right, sampleRate: 48000 };
-}
-
-function mulberry32(seed) {
-  let s = (seed >>> 0) || 1;
-  return () => {
-    s = (s + 0x6d2b79f5) | 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function parseBank(buf) {
-  const dv = new DataView(buf);
-  const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
-  if (magic !== "KNB1") throw new Error("Invalid Koto-Nano bank header");
-  const nBank = dv.getUint32(4, true);
-  const embDim = dv.getUint32(8, true);
-  const nMels = dv.getUint32(12, true);
-  const nFrames = dv.getUint32(16, true);
-  let off = 20;
-
-  const embsF16 = new Uint16Array(buf, off, nBank * embDim);
-  const embs = new Float32Array(nBank * embDim);
-  for (let i = 0; i < embsF16.length; i++) embs[i] = f16ToF32(embsF16[i]);
-  off += nBank * embDim * 2;
-
-  const melMin = new Float32Array(buf, off, nBank);
-  off += nBank * 4;
-  const melScale = new Float32Array(buf, off, nBank);
-  off += nBank * 4;
-  const melQ = new Uint8Array(buf, off, nBank * nMels * nFrames);
-
-  return { nBank, embDim, nMels, nFrames, embs, melMin, melScale, melQ };
+function resolveBaseUrl(baseUrl) {
+  const base =
+    typeof window !== "undefined" && window.location
+      ? window.location.href
+      : typeof self !== "undefined" && self.location
+        ? self.location.href
+        : undefined;
+  const resolved = base ? new URL(baseUrl, base).href : baseUrl;
+  return resolved.replace(/\/$/, "");
 }
 
 export class KotoNanoEngine {
@@ -233,114 +17,121 @@ export class KotoNanoEngine {
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.ready = false;
     this.loading = null;
+    this._worker = null;
+    this._pending = new Map();
+    this._nextId = 1;
+    this._loadProgressListeners = new Set();
+  }
+
+  _ensureWorker() {
+    if (this._worker) return this._worker;
+    const worker = new Worker(new URL("./koto-nano-worker.js", import.meta.url));
+    worker.onmessage = (event) => {
+      const msg = event.data || {};
+      const req = this._pending.get(msg.id);
+      if (!req) return;
+      if (msg.type === "progress") {
+        req.onProgress(msg.message);
+      } else if (msg.type === "result") {
+        this._pending.delete(msg.id);
+        req.resolve(msg);
+      } else if (msg.type === "error") {
+        this._pending.delete(msg.id);
+        req.reject(new Error(msg.message || "Koto-Nano worker error"));
+      }
+    };
+    worker.onerror = (event) => {
+      const message = event?.message || "Koto-Nano worker error";
+      this._failWorker(new Error(message));
+    };
+    worker.onmessageerror = () => {
+      this._failWorker(new Error("Koto-Nano worker message deserialization error"));
+    };
+    this._worker = worker;
+    return worker;
+  }
+
+  _failWorker(err) {
+    const pending = Array.from(this._pending.values());
+    this._pending.clear();
+    this._loadProgressListeners.clear();
+    if (this._worker) {
+      this._worker.terminate();
+      this._worker = null;
+    }
+    this.ready = false;
+    this.loading = null;
+    for (const req of pending) {
+      req.reject(err);
+    }
+  }
+
+  _resetWorker() {
+    if (this._worker) {
+      this._worker.terminate();
+      this._worker = null;
+    }
+    this.ready = false;
+    this.loading = null;
+  }
+
+  _request(payload, onProgress) {
+    const worker = this._ensureWorker();
+    const id = this._nextId++;
+    return new Promise((resolve, reject) => {
+      this._pending.set(id, {
+        resolve,
+        reject,
+        onProgress: typeof onProgress === "function" ? onProgress : () => {},
+      });
+      worker.postMessage({ ...payload, id });
+    });
   }
 
   async load(onProgress = () => {}) {
     if (this.ready) return;
-    if (this.loading) return this.loading;
+    if (this.loading) {
+      if (typeof onProgress === "function") {
+        this._loadProgressListeners.add(onProgress);
+      }
+      return this.loading;
+    }
+    this._loadProgressListeners = new Set(
+      typeof onProgress === "function" ? [onProgress] : [],
+    );
+    const broadcastProgress = (message) => {
+      for (const cb of this._loadProgressListeners) cb(message);
+    };
+    const absoluteBaseUrl = resolveBaseUrl(this.baseUrl);
     this.loading = (async () => {
-      onProgress("Loading ONNX Runtime Web...");
-      const ort = await loadScriptOnce(ORT_CDN);
-      ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
-      const opts = { executionProviders: ["wasm"] };
-
-      onProgress("Loading vocabulary...");
-      const vocab = await fetch(`${this.baseUrl}/vocab.json`).then((r) => {
-        if (!r.ok) throw new Error("vocab.json not found");
-        return r.json();
-      });
-      this.tokenizer = new WordPieceTokenizer(vocab);
-
-      const loadSession = async (file, label) => {
-        onProgress(`Loading ${label}...`);
-        const buf = await fetch(`${this.baseUrl}/${file}`).then((r) => {
-          if (!r.ok) throw new Error(`Failed to fetch ${file}`);
-          return r.arrayBuffer();
-        });
-        return ort.InferenceSession.create(buf, opts);
-      };
-
-      this.textSess = await loadSession("koto_nano_text.onnx", "CLAP Text Encoder (5 MB)");
-      this.vocosSess = await loadSession("koto_nano_vocos.onnx", "Vocos 24kHz Neural Vocoder (14 MB)");
-
-      onProgress("Loading Neural Mel Prototype Bank (26 MB)...");
-      const bankBuf = await fetch(`${this.baseUrl}/koto_nano_bank.bin`).then((r) => {
-        if (!r.ok) throw new Error("koto_nano_bank.bin not found");
-        return r.arrayBuffer();
-      });
-      this.bank = parseBank(bankBuf);
-
-      this.ort = ort;
-      this.ready = true;
-      onProgress("Koto-Nano ready (client-side neural TTA)");
+      try {
+        await this._request(
+          { type: "load", baseUrl: absoluteBaseUrl },
+          broadcastProgress,
+        );
+        this.ready = true;
+      } catch (err) {
+        this._resetWorker();
+        throw err;
+      } finally {
+        this._loadProgressListeners.clear();
+      }
     })();
     return this.loading;
   }
 
   async generate(prompt, { seed = null, onProgress = () => {} } = {}) {
     if (!this.ready) await this.load(onProgress);
-    const ort = this.ort;
-    const t0 = performance.now();
-
-    onProgress("Encoding prompt...");
-    const tok = this.tokenizer.encode(prompt, 48);
-    const textOut = await this.textSess.run({
-      input_ids: new ort.Tensor("int64", tok.inputIds, [1, tok.length]),
-      attention_mask: new ort.Tensor("int64", tok.attentionMask, [1, tok.length]),
-    });
-    const ce = textOut.clap_emb.data;
-
-    // Score all neural Mel prototypes in Audio-CLAP space
-    const { nBank, embDim, nMels, nFrames, embs, melMin, melScale, melQ } = this.bank;
-    const scores = new Float32Array(nBank);
-    let bestScore = -1e9;
-    let bestIdx = 0;
-    for (let i = 0; i < nBank; i++) {
-      let dot = 0;
-      const base = i * embDim;
-      for (let d = 0; d < embDim; d++) dot += embs[base + d] * ce[d];
-      scores[i] = dot;
-      if (dot > bestScore) {
-        bestScore = dot;
-        bestIdx = i;
-      }
-    }
-
-    // Seed-controlled variation among close top matches (preserves acoustic crispness!)
-    const useSeed = seed ?? Math.floor(Math.random() * 1e9);
-    const rand = mulberry32(useSeed);
-    const closeCandidates = [];
-    for (let i = 0; i < nBank; i++) {
-      if (scores[i] >= bestScore - 0.025) closeCandidates.push(i);
-    }
-    const chosenIdx =
-      closeCandidates.length > 1
-        ? closeCandidates[Math.floor(rand() * Math.min(3, closeCandidates.length))]
-        : bestIdx;
-
-    // Dequantize selected Vocos Mel [1, 100, 256]
-    const melSize = nMels * nFrames;
-    const mel = new Float32Array(melSize);
-    const qBase = chosenIdx * melSize;
-    const mn = melMin[chosenIdx];
-    const sc = melScale[chosenIdx];
-    const tilt = (rand() - 0.5) * 0.08;
-    for (let m = 0; m < nMels; m++) {
-      const mTilt = tilt * (m / nMels - 0.5);
-      const rowOff = m * nFrames;
-      for (let f = 0; f < nFrames; f++) {
-        mel[rowOff + f] = melQ[qBase + rowOff + f] * sc + mn + mTilt;
-      }
-    }
-
-    onProgress("Decoding 24 kHz neural audio (Vocos)...");
-    const vocOut = await this.vocosSess.run({
-      mel: new ort.Tensor("float32", mel, [1, nMels, nFrames]),
-    });
-    const pcm24 = istftVocos(vocOut.stft_real.data, vocOut.stft_imag.data, 513, nFrames, 1024, 256);
-    const stereo48 = toStereo48k(pcm24);
-    const ms = Math.round(performance.now() - t0);
-    onProgress(`Generated 2.7s neural audio in ${ms} ms (seed ${useSeed})`);
-    return { ...stereo48, ms, seed: useSeed };
+    const res = await this._request(
+      { type: "generate", prompt, seed },
+      onProgress,
+    );
+    return {
+      left: res.left,
+      right: res.right,
+      sampleRate: res.sampleRate,
+      ms: res.ms,
+      seed: res.seed,
+    };
   }
 }
