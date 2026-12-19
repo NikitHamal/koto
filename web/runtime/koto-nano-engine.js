@@ -204,7 +204,8 @@ function mulberry32(seed) {
   };
 }
 
-function parseBank(buf) {
+function parseBankHeader(buf) {
+  if (buf.byteLength < 20) throw new Error("Invalid Koto-Nano bank header");
   const dv = new DataView(buf);
   const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
   if (magic !== "KNB1") throw new Error("Invalid Koto-Nano bank header");
@@ -212,20 +213,39 @@ function parseBank(buf) {
   const embDim = dv.getUint32(8, true);
   const nMels = dv.getUint32(12, true);
   const nFrames = dv.getUint32(16, true);
-  let off = 20;
+  const melOffset = 20 + nBank * embDim * 2 + nBank * 8;
+  return { nBank, embDim, nMels, nFrames, melOffset };
+}
+
+function parseBankIndex(buf, header, baseOff = 0) {
+  const { nBank, embDim } = header;
+  let off = baseOff;
 
   const embsF16 = new Uint16Array(buf, off, nBank * embDim);
   const embs = new Float32Array(nBank * embDim);
   for (let i = 0; i < embsF16.length; i++) embs[i] = f16ToF32(embsF16[i]);
   off += nBank * embDim * 2;
 
-  const melMin = new Float32Array(buf, off, nBank);
+  const melMin =
+    off % 4 === 0
+      ? new Float32Array(buf, off, nBank)
+      : new Float32Array(buf.slice(off, off + nBank * 4));
   off += nBank * 4;
-  const melScale = new Float32Array(buf, off, nBank);
-  off += nBank * 4;
-  const melQ = new Uint8Array(buf, off, nBank * nMels * nFrames);
+  const melScale =
+    off % 4 === 0
+      ? new Float32Array(buf, off, nBank)
+      : new Float32Array(buf.slice(off, off + nBank * 4));
 
-  return { nBank, embDim, nMels, nFrames, embs, melMin, melScale, melQ };
+  return { embs, melMin, melScale };
+}
+
+export function parseBank(buf) {
+  const header = parseBankHeader(buf);
+  const { nBank, nMels, nFrames, melOffset } = header;
+  const { embs, melMin, melScale } = parseBankIndex(buf, header, 20);
+  const melQ = new Uint8Array(buf, melOffset, nBank * nMels * nFrames);
+
+  return { ...header, embs, melMin, melScale, melQ };
 }
 
 export class KotoNanoEngine {
@@ -233,12 +253,14 @@ export class KotoNanoEngine {
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.ready = false;
     this.loading = null;
+    this.melCache = new Map();
   }
 
   async load(onProgress = () => {}) {
     if (this.ready) return;
     if (this.loading) return this.loading;
     this.loading = (async () => {
+      this.melCache = new Map();
       onProgress("Loading ONNX Runtime Web...");
       const ort = await loadScriptOnce(ORT_CDN);
       ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
@@ -263,12 +285,40 @@ export class KotoNanoEngine {
       this.textSess = await loadSession("koto_nano_text.onnx", "CLAP Text Encoder (5 MB)");
       this.vocosSess = await loadSession("koto_nano_vocos.onnx", "Vocos 24kHz Neural Vocoder (14 MB)");
 
-      onProgress("Loading Neural Mel Prototype Bank (26 MB)...");
-      const bankBuf = await fetch(`${this.baseUrl}/koto_nano_bank.bin`).then((r) => {
-        if (!r.ok) throw new Error("koto_nano_bank.bin not found");
-        return r.arrayBuffer();
-      });
-      this.bank = parseBank(bankBuf);
+      onProgress("Loading Neural Mel Prototype Bank index...");
+      const bankUrl = `${this.baseUrl}/koto_nano_bank.bin`;
+      const headerResp = await fetch(bankUrl, { headers: { Range: "bytes=0-19" } });
+      if (!headerResp.ok) throw new Error("koto_nano_bank.bin not found");
+      if (headerResp.status === 200) {
+        const bankBuf = await headerResp.arrayBuffer();
+        this.bank = parseBank(bankBuf);
+      } else if (headerResp.status === 206) {
+        const headerBuf = await headerResp.arrayBuffer();
+        if (headerBuf.byteLength !== 20) {
+          throw new Error(`Expected 20-byte bank header, got ${headerBuf.byteLength}`);
+        }
+        const header = parseBankHeader(headerBuf);
+        const indexSize = header.melOffset - 20;
+        const indexResp = await fetch(bankUrl, {
+          headers: { Range: `bytes=20-${header.melOffset - 1}` },
+        });
+        if (!indexResp.ok) throw new Error("Failed to fetch koto_nano_bank.bin index");
+        if (indexResp.status === 200) {
+          const bankBuf = await indexResp.arrayBuffer();
+          this.bank = parseBank(bankBuf);
+        } else if (indexResp.status === 206) {
+          const indexBuf = await indexResp.arrayBuffer();
+          if (indexBuf.byteLength !== indexSize) {
+            throw new Error(`Expected ${indexSize}-byte bank index, got ${indexBuf.byteLength}`);
+          }
+          const { embs, melMin, melScale } = parseBankIndex(indexBuf, header, 0);
+          this.bank = { ...header, embs, melMin, melScale, melQ: null };
+        } else {
+          throw new Error(`Unexpected HTTP status ${indexResp.status} for bank index`);
+        }
+      } else {
+        throw new Error(`Unexpected HTTP status ${headerResp.status} for bank header`);
+      }
 
       this.ort = ort;
       this.ready = true;
@@ -291,7 +341,7 @@ export class KotoNanoEngine {
     const ce = textOut.clap_emb.data;
 
     // Score all neural Mel prototypes in Audio-CLAP space
-    const { nBank, embDim, nMels, nFrames, embs, melMin, melScale, melQ } = this.bank;
+    const { nBank, embDim, nMels, nFrames, melOffset, embs, melMin, melScale, melQ } = this.bank;
     const scores = new Float32Array(nBank);
     let bestScore = -1e9;
     let bestIdx = 0;
@@ -318,10 +368,34 @@ export class KotoNanoEngine {
         ? closeCandidates[Math.floor(rand() * Math.min(3, closeCandidates.length))]
         : bestIdx;
 
-    // Dequantize selected Vocos Mel [1, 100, 256]
+    // Fetch (or read from cache / full-bank fallback) selected quantized Mel prototype
     const melSize = nMels * nFrames;
+    let protoQ;
+    if (melQ) {
+      const qBase = chosenIdx * melSize;
+      protoQ = melQ.subarray(qBase, qBase + melSize);
+    } else {
+      protoQ = this.melCache.get(chosenIdx);
+      if (!protoQ) {
+        const start = melOffset + chosenIdx * melSize;
+        const end = start + melSize - 1;
+        const resp = await fetch(`${this.baseUrl}/koto_nano_bank.bin`, {
+          headers: { Range: `bytes=${start}-${end}` },
+        });
+        if (resp.status !== 206) {
+          throw new Error(`Expected HTTP 206 for Mel prototype ${chosenIdx}, got ${resp.status}`);
+        }
+        const sliceBuf = await resp.arrayBuffer();
+        if (sliceBuf.byteLength !== melSize) {
+          throw new Error(`Expected ${melSize} bytes for Mel prototype ${chosenIdx}, got ${sliceBuf.byteLength}`);
+        }
+        protoQ = new Uint8Array(sliceBuf);
+        this.melCache.set(chosenIdx, protoQ);
+      }
+    }
+
+    // Dequantize selected Vocos Mel [1, 100, 256]
     const mel = new Float32Array(melSize);
-    const qBase = chosenIdx * melSize;
     const mn = melMin[chosenIdx];
     const sc = melScale[chosenIdx];
     const tilt = (rand() - 0.5) * 0.08;
@@ -329,7 +403,7 @@ export class KotoNanoEngine {
       const mTilt = tilt * (m / nMels - 0.5);
       const rowOff = m * nFrames;
       for (let f = 0; f < nFrames; f++) {
-        mel[rowOff + f] = melQ[qBase + rowOff + f] * sc + mn + mTilt;
+        mel[rowOff + f] = protoQ[rowOff + f] * sc + mn + mTilt;
       }
     }
 
