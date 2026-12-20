@@ -316,9 +316,9 @@ function fillGaussian(arr, rand) {
 
 const MODEL_FILES = [
   { key: "vocab", file: "vocab.json", label: "WordPiece Vocabulary", fallbackBytes: 531933, isJson: true },
-  { key: "text", file: "koto_nano_text.onnx", label: "Nepali/English Text Encoder", fallbackBytes: 10587797 },
-  { key: "flow", file: "koto_nano_flow.onnx", label: "2D U-DiT Flow Generator", fallbackBytes: 16338163 },
-  { key: "dec", file: "koto_nano_mel_dec.onnx", label: "2D Mel-VAE Decoder", fallbackBytes: 394824 },
+  { key: "text", file: "koto_nano_text.onnx", label: "Nepali/English Text Encoder", fallbackBytes: 13961719 },
+  { key: "flow", file: "koto_nano_flow.onnx", label: "2D U-DiT Flow Generator", fallbackBytes: 16341938 },
+  { key: "dec", file: "koto_nano_mel_dec.onnx", label: "2D Mel-VAE Decoder", fallbackBytes: 1998187 },
   { key: "vocos", file: "koto_nano_vocos.onnx", label: "Vocos 24 kHz Vocoder", fallbackBytes: 14202282 },
 ];
 
