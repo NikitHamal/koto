@@ -199,6 +199,15 @@ function resolveBaseUrl(baseUrl) {
   return resolved.replace(/\/$/, "");
 }
 
+function makeProgress(fields) {
+  return {
+    ...fields,
+    toString() {
+      return fields.detail ? `${fields.label} — ${fields.detail}` : fields.label;
+    },
+  };
+}
+
 export class KotoNanoEngine {
   constructor(baseUrl = "./models/koto-nano") {
     this.baseUrl = baseUrl.replace(/\/$/, "");
@@ -218,7 +227,11 @@ export class KotoNanoEngine {
       const req = this._pending.get(msg.id);
       if (!req) return;
       if (msg.type === "progress") {
-        req.onProgress(msg.message);
+        const progress =
+          msg.message && typeof msg.message === "object"
+            ? makeProgress(msg.message)
+            : msg.message;
+        req.onProgress(progress);
       } else if (msg.type === "result") {
         this._pending.delete(msg.id);
         req.resolve(msg);
@@ -322,3 +335,4 @@ export class KotoNanoEngine {
     };
   }
 }
+

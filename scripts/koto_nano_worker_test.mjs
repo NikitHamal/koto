@@ -73,6 +73,7 @@ async function runWorkerScenario({ crossOriginIsolated, hardwareConcurrency = 8,
     crossOriginIsolated,
     navigator: { hardwareConcurrency },
     performance: { now: () => 100 },
+    TextDecoder,
     importScripts(url) {
       importedScripts.push(url);
       sandbox.ort = fakeOrt;
@@ -80,10 +81,14 @@ async function runWorkerScenario({ crossOriginIsolated, hardwareConcurrency = 8,
     async fetch(url) {
       fetchedUrls.push(url);
       if (url.endsWith("/vocab.json")) {
+        const jsonBytes = new TextEncoder().encode(
+          JSON.stringify({ "[CLS]": 101, "[SEP]": 102, "[UNK]": 100, "[PAD]": 0, fire: 42, madalko: 43, tal: 44 }),
+        );
         return {
           ok: true,
-          async json() {
-            return { "[CLS]": 101, "[SEP]": 102, "[UNK]": 100, "[PAD]": 0, fire: 42, madalko: 43, tal: 44 };
+          headers: { get: () => String(jsonBytes.byteLength) },
+          async arrayBuffer() {
+            return jsonBytes.buffer.slice(jsonBytes.byteOffset, jsonBytes.byteOffset + jsonBytes.byteLength);
           },
         };
       }
@@ -93,7 +98,13 @@ async function runWorkerScenario({ crossOriginIsolated, hardwareConcurrency = 8,
         url.endsWith("/koto_nano_mel_dec.onnx") ||
         url.endsWith("/koto_nano_vocos.onnx")
       ) {
-        return { ok: true, async arrayBuffer() { return new ArrayBuffer(8); } };
+        return {
+          ok: true,
+          headers: { get: () => "8" },
+          async arrayBuffer() {
+            return new ArrayBuffer(8);
+          },
+        };
       }
       return { ok: false, status: 404 };
     },
@@ -109,6 +120,17 @@ async function runWorkerScenario({ crossOriginIsolated, hardwareConcurrency = 8,
   await sandbox.onmessage({ data: { type: "load", id: 1, baseUrl: "https://example.com/koto/models/koto-nano" } });
   const loadResult = posted.find((p) => p.msg.type === "result" && p.msg.id === 1);
   assert.ok(loadResult?.msg.ready, "load should post ready result");
+  const loadProgressPhases = posted
+    .filter((p) => p.msg.type === "progress" && p.msg.id === 1)
+    .map((p) => {
+      assert.equal(typeof p.msg.message, "object", "worker load progress should be a structured object");
+      assert.equal(typeof p.msg.message.toString, "function"); // Object.prototype.toString only
+      assert.equal(Object.hasOwn(p.msg.message, "toString"), false, "worker progress must be structured-cloneable (no own toString method)");
+      return p.msg.message.phase;
+    });
+  assert.ok(loadProgressPhases.includes("download"), "load should emit download progress");
+  assert.ok(loadProgressPhases.includes("init"), "load should emit init progress");
+  assert.ok(loadProgressPhases.includes("ready"), "load should emit ready progress");
 
   await sandbox.onmessage({ data: { type: "generate", id: 2, prompt: "मादलको ताल", seed: 42, steps } });
   const genResult = posted.find((p) => p.msg.type === "result" && p.msg.id === 2);
@@ -121,6 +143,11 @@ async function runWorkerScenario({ crossOriginIsolated, hardwareConcurrency = 8,
   assert.equal(genResult.transfer?.length, 2, "generate must transfer [left.buffer, right.buffer]");
   assert.equal(genResult.transfer[0], genResult.msg.left.buffer);
   assert.equal(genResult.transfer[1], genResult.msg.right.buffer);
+  const genProgressPhases = posted
+    .filter((p) => p.msg.type === "progress" && p.msg.id === 2)
+    .map((p) => p.msg.message.phase);
+  assert.ok(genProgressPhases.includes("generate"), "generate should emit generate progress");
+  assert.ok(genProgressPhases.includes("done"), "generate should emit done progress");
 
   return { importedScripts, fetchedUrls, capturedNumThreads, capturedWasmPaths, posted };
 }
@@ -190,10 +217,20 @@ const retryPromise = engine.load((m) => progress.push(m));
 assert.equal(workers.length, 2);
 const loadId = workers[1].messages[0].id;
 workers[1].onmessage({ data: { type: "progress", id: loadId, message: "Loading vocabulary..." } });
+workers[1].onmessage({
+  data: {
+    type: "progress",
+    id: loadId,
+    message: { phase: "download", label: "Downloading models (1/5)", detail: "WordPiece Vocabulary · 0.5 / 42.1 MB", pct: 1 },
+  },
+});
 workers[1].onmessage({ data: { type: "result", id: loadId, ready: true } });
 await retryPromise;
 assert.equal(engine.ready, true);
-assert.deepEqual(progress, ["Loading vocabulary..."]);
+assert.equal(progress[0], "Loading vocabulary...");
+assert.equal(progress[1].phase, "download");
+assert.equal(progress[1].pct, 1);
+assert.equal(String(progress[1]), "Downloading models (1/5) — WordPiece Vocabulary · 0.5 / 42.1 MB");
 
 // Simulate messageerror during generate -> should reject, terminate, and reset ready
 const genPromise = engine.generate("rain", { seed: 7, steps: 6 });
