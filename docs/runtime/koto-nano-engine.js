@@ -319,6 +319,8 @@ function fillGaussian(arr, rand) {
   }
 }
 
+const MODEL_CACHE_PREFIX = "koto-nano-models-";
+const MODEL_VERSION = "v5";
 const MODEL_FILES = [
   { key: "vocab", file: "vocab.json", label: "WordPiece Vocabulary", fallbackBytes: 531933, isJson: true },
   { key: "text", file: "koto_nano_text.onnx", label: "Nepali/English Text Encoder", fallbackBytes: 13961719 },
@@ -327,6 +329,7 @@ const MODEL_FILES = [
   { key: "vocos", file: "koto_nano_vocos.onnx", label: "Vocos 24 kHz Vocoder", fallbackBytes: 14202282 },
 ];
 
+const MODEL_CACHE_NAME = `${MODEL_CACHE_PREFIX}${MODEL_VERSION}-${MODEL_FILES.map((m) => m.fallbackBytes).join("-")}`;
 const TOTAL_FALLBACK_BYTES = MODEL_FILES.reduce((acc, m) => acc + m.fallbackBytes, 0);
 
 const yieldToUi = () => new Promise((r) => setTimeout(r, 0));
@@ -344,16 +347,94 @@ function makeProgress(fields) {
   };
 }
 
+function getCacheStorage() {
+  try {
+    if (typeof globalThis !== "undefined" && globalThis.caches && typeof globalThis.caches.open === "function") {
+      return globalThis.caches;
+    }
+  } catch {
+    // Ignore SecurityError in restricted/opaque origins
+  }
+  return null;
+}
+
+function resolveCacheUrl(url) {
+  try {
+    if (typeof globalThis !== "undefined" && globalThis.location && globalThis.location.href) {
+      return new URL(url, globalThis.location.href).href;
+    }
+  } catch {
+    // Fallback to raw URL
+  }
+  return url;
+}
+
+async function openModelCache() {
+  const storage = getCacheStorage();
+  if (!storage) return null;
+  try {
+    // Clean up stale cache buckets from older Koto-Nano versions or changed model sizes
+    if (typeof storage.keys === "function") {
+      const names = await storage.keys();
+      await Promise.all(
+        names
+          .filter((name) => name.startsWith(MODEL_CACHE_PREFIX) && name !== MODEL_CACHE_NAME)
+          .map((name) => storage.delete(name).catch(() => {})),
+      );
+    }
+    return await storage.open(MODEL_CACHE_NAME);
+  } catch {
+    return null;
+  }
+}
+
+async function readFromModelCache(cache, url, expectedBytes) {
+  if (!cache) return null;
+  try {
+    const key = resolveCacheUrl(url);
+    const res = await cache.match(key);
+    if (!res || !res.ok) return null;
+    const buf = await res.arrayBuffer();
+    if (!buf || buf.byteLength === 0) {
+      await cache.delete(key).catch(() => {});
+      return null;
+    }
+    if (expectedBytes > 0 && buf.byteLength !== expectedBytes) {
+      await cache.delete(key).catch(() => {});
+      return null;
+    }
+    return new Uint8Array(buf);
+  } catch {
+    return null;
+  }
+}
+
+async function writeToModelCache(cache, url, bytes, isJson, etag = "") {
+  if (!cache || typeof Response === "undefined") return;
+  try {
+    const key = resolveCacheUrl(url);
+    const headers = {
+      "Content-Type": isJson ? "application/json" : "application/octet-stream",
+      "Content-Length": String(bytes.byteLength),
+    };
+    if (etag) headers.ETag = etag;
+    await cache.put(key, new Response(bytes, { status: 200, headers }));
+  } catch {
+    // QuotaExceededError or private mode: silently ignore, inference still proceeds
+  }
+}
+
 async function fetchBufferWithProgress(url, fallbackBytes, onDelta) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to fetch ${url} (HTTP ${res.status})`);
   const headerLen = Number(res.headers.get("content-length"));
+  const etag = res.headers.get("etag") || "";
   const fileTotal = Number.isFinite(headerLen) && headerLen > 0 ? headerLen : fallbackBytes;
 
   if (!res.body || typeof res.body.getReader !== "function") {
     const buf = await res.arrayBuffer();
     onDelta(buf.byteLength, Math.max(fileTotal, buf.byteLength));
-    return new Uint8Array(buf);
+    return { bytes: new Uint8Array(buf), etag };
   }
 
   const reader = res.body.getReader();
@@ -379,10 +460,26 @@ async function fetchBufferWithProgress(url, fallbackBytes, onDelta) {
     out.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return out;
+  return { bytes: out, etag };
 }
 
 export class KotoNanoEngine {
+  static async clearCache() {
+    const storage = getCacheStorage();
+    if (!storage || typeof storage.keys !== "function") return false;
+    try {
+      const names = await storage.keys();
+      await Promise.all(
+        names
+          .filter((name) => name.startsWith(MODEL_CACHE_PREFIX))
+          .map((name) => storage.delete(name)),
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   constructor(baseUrl = "./models/koto-nano") {
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.ready = false;
@@ -406,17 +503,23 @@ export class KotoNanoEngine {
         ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
         const opts = { executionProviders: ["wasm"] };
 
+        const cache = await openModelCache();
         const fileTotals = MODEL_FILES.map((m) => m.fallbackBytes);
         const fileLoaded = MODEL_FILES.map(() => 0);
-        const reportDownload = (idx) => {
+        const reportTransfer = (idx, fromCache = false) => {
           const loadedBytes = fileLoaded.reduce((a, b) => a + b, 0);
           const totalBytes = Math.max(TOTAL_FALLBACK_BYTES, fileTotals.reduce((a, b) => a + b, 0));
           const pct = Math.min(100, Math.round((loadedBytes / totalBytes) * 100));
           const m = MODEL_FILES[idx];
           onProgress(makeProgress({
-            phase: "download",
-            label: `Downloading models (${idx + 1}/${MODEL_FILES.length})`,
-            detail: `${m.label} · ${formatMb(loadedBytes)} / ${formatMb(totalBytes)} MB`,
+            phase: fromCache ? "cache" : "download",
+            fromCache,
+            label: fromCache
+              ? `Loading from browser cache (${idx + 1}/${MODEL_FILES.length})`
+              : `Downloading models (${idx + 1}/${MODEL_FILES.length})`,
+            detail: fromCache
+              ? `${m.label} · ${formatMb(loadedBytes)} / ${formatMb(totalBytes)} MB (cached)`
+              : `${m.label} · ${formatMb(loadedBytes)} / ${formatMb(totalBytes)} MB`,
             pct,
             loadedBytes,
             totalBytes,
@@ -428,18 +531,31 @@ export class KotoNanoEngine {
         };
 
         const buffers = {};
+        let cacheHits = 0;
         for (let i = 0; i < MODEL_FILES.length; i++) {
           const m = MODEL_FILES[i];
-          reportDownload(i);
-          const bytes = await fetchBufferWithProgress(
-            `${this.baseUrl}/${m.file}`,
-            m.fallbackBytes,
-            (received, knownTotal) => {
-              fileLoaded[i] = received;
-              fileTotals[i] = knownTotal;
-              reportDownload(i);
-            },
-          );
+          const url = `${this.baseUrl}/${m.file}`;
+          let bytes = await readFromModelCache(cache, url, m.fallbackBytes);
+          if (bytes) {
+            cacheHits++;
+            fileLoaded[i] = bytes.byteLength;
+            fileTotals[i] = bytes.byteLength;
+            reportTransfer(i, true);
+            await yieldToUi();
+          } else {
+            reportTransfer(i, false);
+            const fetched = await fetchBufferWithProgress(
+              url,
+              m.fallbackBytes,
+              (received, knownTotal) => {
+                fileLoaded[i] = received;
+                fileTotals[i] = knownTotal;
+                reportTransfer(i, false);
+              },
+            );
+            bytes = fetched.bytes;
+            await writeToModelCache(cache, url, bytes, Boolean(m.isJson), fetched.etag);
+          }
           if (m.isJson) {
             const vocab = JSON.parse(new TextDecoder("utf-8").decode(bytes));
             this.tokenizer = new WordPieceTokenizer(vocab);
@@ -474,10 +590,16 @@ export class KotoNanoEngine {
 
         this.ort = ort;
         this.ready = true;
+        const allFromCache = cacheHits === MODEL_FILES.length;
         onProgress(makeProgress({
           phase: "ready",
+          fromCache: allFromCache,
           label: "Koto-Nano v5 ready",
-          detail: "All 4 ONNX models loaded in browser",
+          detail: allFromCache
+            ? "All 4 ONNX models loaded from browser cache"
+            : cache
+              ? "All 4 ONNX models loaded & cached in browser"
+              : "All 4 ONNX models loaded in browser",
           pct: 100,
           indeterminate: false,
         }));

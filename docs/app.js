@@ -38,6 +38,7 @@ const status = (t, cls = "") => {
 
 const PHASE_BADGES = {
   download: "DOWNLOAD",
+  cache: "CACHED",
   init: "LOADING",
   generate: "GENERATING",
   ready: "READY",
@@ -77,6 +78,7 @@ function showLoader(info) {
   $("overlayDetail").textContent = data.detail || "";
 
   if (phase === "download") $("planLabel").textContent = `Downloading ${data.pct ?? 0}%`;
+  else if (phase === "cache") $("planLabel").textContent = `Cache ${data.pct ?? 0}%`;
   else if (phase === "init") $("planLabel").textContent = "Loading…";
   else if (phase === "generate") $("planLabel").textContent = data.step ? `Step ${data.step}/${data.totalSteps}` : "Generating…";
 
@@ -347,10 +349,10 @@ async function runNeuralPrompt(text, autoPlay = true) {
   stop();
   setBusy(true);
   showLoader({
-    phase: nano.ready ? "generate" : "download",
+    phase: nano.ready ? "generate" : "init",
     label: nano.ready ? "Generating audio…" : "Preparing neural models…",
     detail: text.length > 64 ? text.slice(0, 61) + "…" : text,
-    pct: nano.ready ? 5 : 0,
+    pct: nano.ready ? 5 : null,
     indeterminate: !nano.ready,
   });
   try {

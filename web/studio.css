@@ -485,6 +485,11 @@ details textarea {
   flex-shrink: 0;
 }
 
+.loader-panel.phase-cache .loader-badge {
+  background: #223b32;
+  color: #8df5c8;
+}
+
 .loader-panel.phase-init .loader-badge {
   background: #2b3540;
   color: #a4d8ff;
