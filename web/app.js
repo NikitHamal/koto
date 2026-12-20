@@ -9,7 +9,7 @@ let out = null,
   cursor = 0,
   playing = false,
   loop = false,
-  selection = 0,
+  busy = false,
   engineMode = "neural",
   lastNeuralPrompt = "";
 const nano = new KotoNanoEngine("./models/koto-nano");
@@ -35,6 +35,83 @@ const status = (t, cls = "") => {
   $("status").textContent = t;
   $("status").className = cls;
 };
+
+const PHASE_BADGES = {
+  download: "DOWNLOAD",
+  init: "LOADING",
+  generate: "GENERATING",
+  ready: "READY",
+  done: "DONE",
+};
+
+function showLoader(info) {
+  const data =
+    typeof info === "string"
+      ? { phase: "init", label: info, detail: "", pct: null, indeterminate: true }
+      : info || {};
+  const phase = data.phase || "init";
+  const panel = $("loaderPanel");
+  panel.hidden = false;
+  panel.className = `loader-panel phase-${phase}`;
+  $("loaderBadge").textContent = PHASE_BADGES[phase] || "WORKING";
+  $("loaderTitle").textContent = data.label || "Working…";
+  $("loaderDetail").textContent = data.detail || "";
+
+  const track = $("loaderBar");
+  const fill = $("loaderFill");
+  const pctEl = $("loaderPct");
+  if (data.indeterminate || data.pct === null || data.pct === undefined) {
+    track.classList.add("indeterminate");
+    track.removeAttribute("aria-valuenow");
+    pctEl.textContent = "…";
+  } else {
+    const pct = Math.max(0, Math.min(100, Math.round(data.pct)));
+    track.classList.remove("indeterminate");
+    track.setAttribute("aria-valuenow", String(pct));
+    fill.style.width = `${pct}%`;
+    pctEl.textContent = `${pct}%`;
+  }
+
+  $("chartOverlay").hidden = false;
+  $("overlayTitle").textContent = data.label || "Working…";
+  $("overlayDetail").textContent = data.detail || "";
+
+  if (phase === "download") $("planLabel").textContent = `Downloading ${data.pct ?? 0}%`;
+  else if (phase === "init") $("planLabel").textContent = "Loading…";
+  else if (phase === "generate") $("planLabel").textContent = data.step ? `Step ${data.step}/${data.totalSteps}` : "Generating…";
+
+  status(data.detail ? `${data.label} · ${data.detail}` : data.label || "");
+}
+
+function hideLoader() {
+  $("loaderPanel").hidden = true;
+  $("chartOverlay").hidden = true;
+  $("planLabel").textContent = "Generate";
+  $("planIcon").textContent = "bolt";
+}
+
+function setBusy(isBusy) {
+  busy = isBusy;
+  $("plan").disabled = isBusy;
+  $("modeNeural").disabled = isBusy;
+  $("modeWasm").disabled = isBusy;
+  $("compile").disabled = isBusy;
+  $("render").disabled = isBusy;
+  for (const chip of document.querySelectorAll(".prompt-chip")) {
+    chip.disabled = isBusy;
+  }
+  const hasAudio = Boolean(out) && !isBusy;
+  $("play").disabled = !hasAudio;
+  $("stop").disabled = !hasAudio;
+  $("dl").disabled = !hasAudio;
+  $("variant").disabled = !hasAudio;
+  if (isBusy) {
+    $("planIcon").textContent = "hourglass_top";
+  } else {
+    $("planIcon").textContent = "bolt";
+    $("planLabel").textContent = "Generate";
+  }
+}
 
 const api = async (path, body) => {
   const r = await fetch(path, {
@@ -187,13 +264,13 @@ async function playFromStart() {
   } catch (e) {
     fail(e);
   } finally {
-    $("play").disabled = false;
+    $("play").disabled = busy || !out;
   }
 }
 
 function doRender() {
   stop();
-  $("play").disabled = $("dl").disabled = $("variant").disabled = true;
+  $("play").disabled = $("stop").disabled = $("dl").disabled = $("variant").disabled = true;
   try {
     const graph = JSON.parse($("graph").value);
     const t0 = performance.now();
@@ -212,7 +289,7 @@ function doRender() {
     drawWave();
     drawSpec();
     stats();
-    $("play").disabled = $("dl").disabled = $("variant").disabled = false;
+    $("play").disabled = $("stop").disabled = $("dl").disabled = $("variant").disabled = false;
     status(`Rendered in ${ms.toFixed(1)} ms · WASM ${version()} · ${out.hash}`);
     return true;
   } catch (e) {
@@ -266,13 +343,21 @@ function analyzePcm(left) {
 }
 
 async function runNeuralPrompt(text, autoPlay = true) {
+  if (busy) return;
   stop();
-  $("plan").disabled = $("play").disabled = $("dl").disabled = $("variant").disabled = true;
+  setBusy(true);
+  showLoader({
+    phase: nano.ready ? "generate" : "download",
+    label: nano.ready ? "Generating audio…" : "Preparing neural models…",
+    detail: text.length > 64 ? text.slice(0, 61) + "…" : text,
+    pct: nano.ready ? 5 : 0,
+    indeterminate: !nano.ready,
+  });
   try {
     lastNeuralPrompt = text;
     const res = await nano.generate(text, {
       steps: 8,
-      onProgress: (msg) => status(msg),
+      onProgress: (info) => showLoader(info),
     });
     out = {
       left: res.left,
@@ -282,29 +367,35 @@ async function runNeuralPrompt(text, autoPlay = true) {
     };
     $("name").textContent = text.length > 52 ? text.slice(0, 49) + "…" : text;
     $("category").textContent = "Koto-Nano · Client-side Neural TTA";
-    for (const b of $("library").children) b.removeAttribute("aria-current");
     setLoop(false);
     drawWave();
     drawSpec();
     stats();
-    $("play").disabled = $("dl").disabled = $("variant").disabled = false;
+    hideLoader();
+    setBusy(false);
     status(`Neural TTA · 8 steps · ${res.ms} ms · seed ${res.seed}`);
     if (autoPlay) await playFromStart();
   } catch (e) {
+    hideLoader();
+    setBusy(false);
     fail(e);
-  } finally {
-    $("plan").disabled = false;
   }
 }
 
 async function runPrompt(promptText, autoPlay = true) {
   const text = String(promptText || "").trim();
-  if (!text) return;
+  if (!text || busy) return;
   if (engineMode === "neural") {
     return runNeuralPrompt(text, autoPlay);
   }
-  $("plan").disabled = true;
-  status("Planning scene…");
+  setBusy(true);
+  showLoader({
+    phase: "generate",
+    label: "Synthesizing physics scene…",
+    detail: "Planning procedural DSP graph in WebAssembly",
+    pct: null,
+    indeterminate: true,
+  });
   try {
     let sceneObj = null;
     if (local) {
@@ -326,35 +417,15 @@ async function runPrompt(promptText, autoPlay = true) {
       );
     }
     $("name").textContent = text.length > 52 ? text.slice(0, 49) + "…" : text;
-    $("category").textContent = "Prompt · Live synthesis";
-    for (const b of $("library").children) b.removeAttribute("aria-current");
+    $("category").textContent = "Physics WASM · Procedural DSP";
+    hideLoader();
+    setBusy(false);
     await compile(autoPlay);
   } catch (e) {
+    hideLoader();
+    setBusy(false);
     fail(e);
-  } finally {
-    $("plan").disabled = false;
   }
-}
-
-async function loadExample(item, button) {
-  const request = ++selection;
-  stop();
-  const [scene, graph] = await Promise.all(
-    ["scene", "graph"].map(async (type) => {
-      const res = await fetch(`examples/${item.id}.${type}.json`);
-      if (!res.ok) throw Error("Scene unavailable");
-      return res.json();
-    }),
-  );
-  if (request !== selection) return;
-  for (const b of $("library").children)
-    b.setAttribute("aria-current", String(b === button));
-  $("name").textContent = item.title;
-  $("category").textContent = item.category;
-  $("scene").value = JSON.stringify(scene, null, 2);
-  $("graph").value = JSON.stringify(graph, null, 2);
-  setLoop(Boolean(scene.loop));
-  doRender();
 }
 
 function setLoop(value) {
@@ -373,18 +444,18 @@ function view(spec) {
 const fail = (e) => status(e.message || String(e), "err");
 
 async function boot() {
+  showLoader({
+    phase: "init",
+    label: "Loading studio runtime…",
+    detail: "Initializing WebAssembly audio engine",
+    pct: null,
+    indeterminate: true,
+  });
+  setBusy(true);
   await init();
-  const list = await fetch("examples/previews.json").then((r) => r.json());
-  $("count").textContent = list.length;
-  for (const item of list) {
-    const b = document.createElement("button");
-    const bars = item.peaks
-      .map((v, i) => `M${i * 3 + 2} ${24 - v}v${2 * v}`)
-      .join("");
-    b.innerHTML = `<svg viewBox="0 0 62 48" aria-hidden="true"><path d="${bars}" stroke="${item.color}" stroke-width="2" stroke-linecap="round"/></svg><span>${item.title}<i>${item.duration} s · ${item.category}</i></span>`;
-    b.onclick = () => loadExample(item, b).catch(fail);
-    $("library").append(b);
-  }
+  hideLoader();
+  setBusy(false);
+  drawWave();
   showTab(true);
 
   $("waveTab").onclick = () => view(false);
@@ -400,11 +471,16 @@ async function boot() {
     engineMode = mode;
     $("modeNeural").setAttribute("aria-pressed", String(mode === "neural"));
     $("modeWasm").setAttribute("aria-pressed", String(mode === "wasm"));
+    $("category").textContent =
+      mode === "neural"
+        ? "Koto-Nano · Client-side Neural TTA"
+        : "Physics WASM · Procedural DSP";
   };
   $("modeNeural").onclick = () => setEngineMode("neural");
   $("modeWasm").onclick = () => setEngineMode("wasm");
 
   $("variant").onclick = async () => {
+    if (busy) return;
     if (engineMode === "neural" && lastNeuralPrompt) {
       return runNeuralPrompt(lastNeuralPrompt, true);
     }
@@ -420,11 +496,12 @@ async function boot() {
 
   $("seek").oninput = () => {
     position($("seek").value / 1000);
-    if (playing)
+    if (playing && out)
       audio.play(loop, Math.floor(cursor * out.left.length)).catch(fail);
   };
 
   $("play").onclick = async () => {
+    if (!out || busy) return;
     $("play").disabled = true;
     try {
       await audio.init();
@@ -437,11 +514,12 @@ async function boot() {
     } catch (e) {
       fail(e);
     } finally {
-      $("play").disabled = false;
+      $("play").disabled = busy || !out;
     }
   };
 
   $("dl").onclick = () => {
+    if (!out) return;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(wavBlob(out.left, out.right));
     a.download = $("name").textContent.replace(/[^a-z0-9\-_]+/gi, "_") + ".wav";
@@ -459,12 +537,17 @@ async function boot() {
 
   for (const chip of document.querySelectorAll(".prompt-chip")) {
     chip.onclick = () => {
+      if (busy) return;
       $("prompt").value = chip.dataset.prompt;
       runPrompt(chip.dataset.prompt, true);
     };
   }
 
-  await loadExample(list[0], $("library").firstChild);
+  status("Ready · Pick a quick prompt or describe any sound to generate (models download once on first run)");
 }
 
-boot().catch(fail);
+boot().catch((e) => {
+  hideLoader();
+  setBusy(false);
+  fail(e);
+});

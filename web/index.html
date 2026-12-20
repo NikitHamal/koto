@@ -50,17 +50,6 @@
     </header>
 
     <main>
-      <aside>
-        <div class="row">
-          <h2 class="heading-icon">
-            <span class="material-symbols-rounded" aria-hidden="true">library_music</span>
-            Scene library
-          </h2>
-          <span class="chip" id="count"></span>
-        </div>
-        <nav id="library" aria-label="Examples"></nav>
-      </aside>
-
       <article>
         <section class="prompt-card" id="planner">
           <div class="row prompt-head">
@@ -84,11 +73,11 @@
               aria-label="Sound prompt"
               id="prompt"
               rows="2"
-              placeholder="Describe any SFX: e.g. Six slow footsteps on gravel, then a heavy wooden door slam"
+              placeholder="Describe any SFX: e.g. मादलको ताल, Himalayan bansuri flute, or glass shattering on concrete"
             ></textarea>
             <button id="plan" class="primary">
-              <span class="material-symbols-rounded filled" aria-hidden="true">bolt</span>
-              <span>Generate</span>
+              <span class="material-symbols-rounded filled" id="planIcon" aria-hidden="true">bolt</span>
+              <span id="planLabel">Generate</span>
             </button>
           </div>
           <div class="chips" id="quickPrompts" aria-label="Quick prompts">
@@ -117,11 +106,24 @@
               Campfire
             </button>
           </div>
+
+          <div class="loader-panel" id="loaderPanel" hidden aria-live="polite">
+            <div class="loader-top">
+              <span class="spinner" aria-hidden="true"></span>
+              <span class="loader-badge" id="loaderBadge">DOWNLOAD</span>
+              <span class="loader-title" id="loaderTitle">Preparing…</span>
+              <span class="loader-pct" id="loaderPct">0%</span>
+            </div>
+            <div class="loader-track" role="progressbar" id="loaderBar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="loader-fill" id="loaderFill"></div>
+            </div>
+            <div class="loader-detail" id="loaderDetail"></div>
+          </div>
         </section>
 
         <section class="deck">
           <div class="row">
-            <small id="category">Procedural SFX</small>
+            <small id="category">Koto-Nano · Neural TTA</small>
             <span class="dim">48 kHz · Stereo</span>
           </div>
           <h1 id="name">Sound studio</h1>
@@ -150,6 +152,11 @@
               aria-label="Frequency spectrum"
               hidden
             ></canvas>
+            <div id="chartOverlay" class="chart-overlay" hidden aria-live="polite">
+              <span class="spinner spinner-lg" aria-hidden="true"></span>
+              <strong id="overlayTitle">Generating audio…</strong>
+              <span id="overlayDetail">Running client-side neural synthesis</span>
+            </div>
             <div id="cursor"></div>
             <input
               id="seek"
@@ -166,7 +173,7 @@
               <span class="material-symbols-rounded filled" aria-hidden="true">play_arrow</span>
               <span>Play</span>
             </button>
-            <button aria-label="Stop" id="stop" title="Stop">
+            <button aria-label="Stop" id="stop" title="Stop" disabled>
               <span class="material-symbols-rounded filled" aria-hidden="true">stop</span>
             </button>
             <button id="loop" aria-label="Loop" aria-pressed="false" title="Toggle loop">

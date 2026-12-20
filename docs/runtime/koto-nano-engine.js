@@ -315,6 +315,69 @@ function fillGaussian(arr, rand) {
   }
 }
 
+const MODEL_FILES = [
+  { key: "vocab", file: "vocab.json", label: "WordPiece Vocabulary", fallbackBytes: 531933, isJson: true },
+  { key: "text", file: "koto_nano_text.onnx", label: "Nepali/English Text Encoder", fallbackBytes: 10587797 },
+  { key: "flow", file: "koto_nano_flow.onnx", label: "2D U-DiT Flow Generator", fallbackBytes: 16338163 },
+  { key: "dec", file: "koto_nano_mel_dec.onnx", label: "2D Mel-VAE Decoder", fallbackBytes: 394824 },
+  { key: "vocos", file: "koto_nano_vocos.onnx", label: "Vocos 24 kHz Vocoder", fallbackBytes: 14202282 },
+];
+
+const TOTAL_FALLBACK_BYTES = MODEL_FILES.reduce((acc, m) => acc + m.fallbackBytes, 0);
+
+const yieldToUi = () => new Promise((r) => setTimeout(r, 0));
+
+function formatMb(bytes) {
+  return (bytes / 1e6).toFixed(1);
+}
+
+function makeProgress(fields) {
+  return {
+    ...fields,
+    toString() {
+      return fields.detail ? `${fields.label} — ${fields.detail}` : fields.label;
+    },
+  };
+}
+
+async function fetchBufferWithProgress(url, fallbackBytes, onDelta) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch ${url} (HTTP ${res.status})`);
+  const headerLen = Number(res.headers.get("content-length"));
+  const fileTotal = Number.isFinite(headerLen) && headerLen > 0 ? headerLen : fallbackBytes;
+
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const buf = await res.arrayBuffer();
+    onDelta(buf.byteLength, Math.max(fileTotal, buf.byteLength));
+    return new Uint8Array(buf);
+  }
+
+  const reader = res.body.getReader();
+  const chunks = [];
+  let received = 0;
+  let lastReport = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.byteLength;
+    const now = performance.now();
+    if (now - lastReport > 40) {
+      onDelta(received, Math.max(fileTotal, received));
+      lastReport = now;
+    }
+  }
+  onDelta(received, Math.max(fileTotal, received));
+
+  const out = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 export class KotoNanoEngine {
   constructor(baseUrl = "./models/koto-nano") {
     this.baseUrl = baseUrl.replace(/\/$/, "");
@@ -326,35 +389,98 @@ export class KotoNanoEngine {
     if (this.ready) return;
     if (this.loading) return this.loading;
     this.loading = (async () => {
-      onProgress("Loading ONNX Runtime Web...");
-      const ort = await loadScriptOnce(ORT_CDN);
-      ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
-      const opts = { executionProviders: ["wasm"] };
+      try {
+        onProgress(makeProgress({
+          phase: "init",
+          label: "Loading ONNX Runtime Web…",
+          detail: "Preparing WebAssembly inference runtime",
+          pct: null,
+          indeterminate: true,
+        }));
+        await yieldToUi();
+        const ort = await loadScriptOnce(ORT_CDN);
+        ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
+        const opts = { executionProviders: ["wasm"] };
 
-      onProgress("Loading vocabulary...");
-      const vocab = await fetch(`${this.baseUrl}/vocab.json`).then((r) => {
-        if (!r.ok) throw new Error("vocab.json not found");
-        return r.json();
-      });
-      this.tokenizer = new WordPieceTokenizer(vocab);
+        const fileTotals = MODEL_FILES.map((m) => m.fallbackBytes);
+        const fileLoaded = MODEL_FILES.map(() => 0);
+        const reportDownload = (idx) => {
+          const loadedBytes = fileLoaded.reduce((a, b) => a + b, 0);
+          const totalBytes = Math.max(TOTAL_FALLBACK_BYTES, fileTotals.reduce((a, b) => a + b, 0));
+          const pct = Math.min(100, Math.round((loadedBytes / totalBytes) * 100));
+          const m = MODEL_FILES[idx];
+          onProgress(makeProgress({
+            phase: "download",
+            label: `Downloading models (${idx + 1}/${MODEL_FILES.length})`,
+            detail: `${m.label} · ${formatMb(loadedBytes)} / ${formatMb(totalBytes)} MB`,
+            pct,
+            loadedBytes,
+            totalBytes,
+            file: m.file,
+            fileIndex: idx + 1,
+            totalFiles: MODEL_FILES.length,
+            indeterminate: false,
+          }));
+        };
 
-      const loadSession = async (file, label) => {
-        onProgress(`Loading ${label}...`);
-        const buf = await fetch(`${this.baseUrl}/${file}`).then((r) => {
-          if (!r.ok) throw new Error(`Failed to fetch ${file}`);
-          return r.arrayBuffer();
-        });
-        return ort.InferenceSession.create(buf, opts);
-      };
+        const buffers = {};
+        for (let i = 0; i < MODEL_FILES.length; i++) {
+          const m = MODEL_FILES[i];
+          reportDownload(i);
+          const bytes = await fetchBufferWithProgress(
+            `${this.baseUrl}/${m.file}`,
+            m.fallbackBytes,
+            (received, knownTotal) => {
+              fileLoaded[i] = received;
+              fileTotals[i] = knownTotal;
+              reportDownload(i);
+            },
+          );
+          if (m.isJson) {
+            const vocab = JSON.parse(new TextDecoder("utf-8").decode(bytes));
+            this.tokenizer = new WordPieceTokenizer(vocab);
+          } else {
+            buffers[m.key] = bytes;
+          }
+        }
 
-      this.textSess = await loadSession("koto_nano_text.onnx", "Nepali/Devanagari Text Encoder (6.4 MB)");
-      this.flowSess = await loadSession("koto_nano_flow.onnx", "2D U-DiT Generative Flow Model (16.3 MB)");
-      this.decSess = await loadSession("koto_nano_mel_dec.onnx", "2D Mel-VAE Decoder (0.4 MB)");
-      this.vocosSess = await loadSession("koto_nano_vocos.onnx", "Vocos 24kHz Neural Vocoder (14.2 MB)");
+        const sessions = [
+          { key: "text", prop: "textSess", label: "Nepali/English Text Encoder" },
+          { key: "flow", prop: "flowSess", label: "2D U-DiT Flow Generator" },
+          { key: "dec", prop: "decSess", label: "2D Mel-VAE Decoder" },
+          { key: "vocos", prop: "vocosSess", label: "Vocos 24 kHz Vocoder" },
+        ];
 
-      this.ort = ort;
-      this.ready = true;
-      onProgress("Koto-Nano v4 ready (true generative client-side TTA)");
+        for (let i = 0; i < sessions.length; i++) {
+          const s = sessions[i];
+          const pct = Math.round(((i + 0.25) / sessions.length) * 100);
+          onProgress(makeProgress({
+            phase: "init",
+            label: `Initializing models (${i + 1}/${sessions.length})`,
+            detail: `Compiling ${s.label}…`,
+            pct,
+            step: i + 1,
+            totalSteps: sessions.length,
+            indeterminate: false,
+          }));
+          await yieldToUi();
+          this[s.prop] = await ort.InferenceSession.create(buffers[s.key], opts);
+          buffers[s.key] = null;
+        }
+
+        this.ort = ort;
+        this.ready = true;
+        onProgress(makeProgress({
+          phase: "ready",
+          label: "Koto-Nano v4.4 ready",
+          detail: "All 4 ONNX models loaded in browser",
+          pct: 100,
+          indeterminate: false,
+        }));
+      } catch (err) {
+        this.loading = null;
+        throw err;
+      }
     })();
     return this.loading;
   }
@@ -363,8 +489,19 @@ export class KotoNanoEngine {
     if (!this.ready) await this.load(onProgress);
     const ort = this.ort;
     const t0 = performance.now();
+    const nSteps = Math.max(4, Math.min(16, steps | 0));
 
-    onProgress("Encoding prompt...");
+    onProgress(makeProgress({
+      phase: "generate",
+      label: "Generating audio",
+      detail: "Encoding prompt (English / Nepali / Devanagari)…",
+      pct: 6,
+      step: 0,
+      totalSteps: nSteps,
+      indeterminate: false,
+    }));
+    await yieldToUi();
+
     const tok = this.tokenizer.encode(prompt, 48);
     const textOut = await this.textSess.run({
       input_ids: new ort.Tensor("int64", tok.inputIds, [1, tok.length]),
@@ -379,10 +516,19 @@ export class KotoNanoEngine {
     fillGaussian(x, rand);
 
     // 8-step single-pass rectified flow ODE integration
-    const nSteps = Math.max(4, Math.min(16, steps | 0));
     const dt = 1.0 / nSteps;
     for (let i = 0; i < nSteps; i++) {
-      onProgress(`Synthesizing latent sound (${i + 1}/${nSteps})...`);
+      const pct = Math.round(12 + ((i + 1) / nSteps) * 66);
+      onProgress(makeProgress({
+        phase: "generate",
+        label: `Generating audio · Step ${i + 1}/${nSteps}`,
+        detail: "Integrating 2D U-DiT latent flow…",
+        pct,
+        step: i + 1,
+        totalSteps: nSteps,
+        indeterminate: false,
+      }));
+      await yieldToUi();
       const tTensor = new ort.Tensor("float32", new Float32Array([i / nSteps]), [1]);
       const xTensor = new ort.Tensor("float32", x, [1, 50, 64]);
       const flowOut = await this.flowSess.run({
@@ -399,19 +545,46 @@ export class KotoNanoEngine {
       else if (x[k] < -4.5) x[k] = -4.5;
     }
 
-    onProgress("Decoding 2D Mel spectrogram...");
+    onProgress(makeProgress({
+      phase: "generate",
+      label: "Decoding spectrogram",
+      detail: "Running 2D Mel-VAE decoder…",
+      pct: 84,
+      step: nSteps,
+      totalSteps: nSteps,
+      indeterminate: false,
+    }));
+    await yieldToUi();
     const decOut = await this.decSess.run({
       z: new ort.Tensor("float32", x, [1, 50, 64]),
     });
 
-    onProgress("Vocoding 24 kHz neural audio (Vocos)...");
+    onProgress(makeProgress({
+      phase: "generate",
+      label: "Synthesizing waveform",
+      detail: "Vocos 24 kHz neural vocoder & 48 kHz upsampling…",
+      pct: 92,
+      step: nSteps,
+      totalSteps: nSteps,
+      indeterminate: false,
+    }));
+    await yieldToUi();
     const vocOut = await this.vocosSess.run({
       mel: decOut.mel,
     });
     const pcm24 = istftVocos(vocOut.stft_real.data, vocOut.stft_imag.data, 513, 256, 1024, 256);
     const stereo48 = toStereo48k(pcm24);
     const ms = Math.round(performance.now() - t0);
-    onProgress(`Generated 2.7s neural audio in ${ms} ms (seed ${useSeed})`);
+    onProgress(makeProgress({
+      phase: "done",
+      label: `Generated in ${ms} ms`,
+      detail: `2.72 s · 48 kHz stereo · seed ${useSeed}`,
+      pct: 100,
+      step: nSteps,
+      totalSteps: nSteps,
+      indeterminate: false,
+    }));
     return { ...stereo48, ms, seed: useSeed };
   }
 }
+
