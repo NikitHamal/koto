@@ -150,6 +150,10 @@ export class WordPieceTokenizer {
     }
     ids.push(this.sepId);
     const mask = new Array(ids.length).fill(1);
+    while (ids.length < maxLen) {
+      ids.push(this.padId);
+      mask.push(0);
+    }
     return {
       inputIds: BigInt64Array.from(ids.map((x) => BigInt(x))),
       attentionMask: BigInt64Array.from(mask.map((x) => BigInt(x))),
@@ -472,7 +476,7 @@ export class KotoNanoEngine {
         this.ready = true;
         onProgress(makeProgress({
           phase: "ready",
-          label: "Koto-Nano v4.4 ready",
+          label: "Koto-Nano v5 ready",
           detail: "All 4 ONNX models loaded in browser",
           pct: 100,
           indeterminate: false,
@@ -507,7 +511,7 @@ export class KotoNanoEngine {
       input_ids: new ort.Tensor("int64", tok.inputIds, [1, tok.length]),
       attention_mask: new ort.Tensor("int64", tok.attentionMask, [1, tok.length]),
     });
-    const clapEmb = textOut.clap_emb;
+    const clapEmb = textOut.emb || textOut.clap_emb || textOut[this.textSess.outputNames?.[0]];
 
     // Sample initial 2D latent noise z0 ~ N(0, I) of shape [1, 50, 64]
     const useSeed = seed ?? Math.floor(Math.random() * 1e9);
@@ -555,8 +559,9 @@ export class KotoNanoEngine {
       indeterminate: false,
     }));
     await yieldToUi();
+    const decInName = this.decSess.inputNames?.[0] || "z_norm";
     const decOut = await this.decSess.run({
-      z: new ort.Tensor("float32", x, [1, 50, 64]),
+      [decInName]: new ort.Tensor("float32", x, [1, 50, 64]),
     });
 
     onProgress(makeProgress({
