@@ -1,5 +1,7 @@
-// Koto-Nano Web Worker: runs ONNX Runtime Web inference and pure-JS DSP off the UI main thread.
-// Pipeline: WordPiece -> CLAP Text Encoder (ONNX) -> Audio-CLAP Neural Mel Synthesis -> Vocos24k (ONNX) -> Pure-JS ISTFT
+// Koto-Nano v4 Web Worker: runs ONNX Runtime Web inference and pure-JS DSP off the UI main thread.
+// Pipeline: Devanagari/Roman Normalizer -> WordPiece -> Fused CLAP Text+Prior (ONNX)
+//        -> 8-Step 2D U-DiT Latent Flow (ONNX) -> 2D Mel-VAE Decoder (ONNX)
+//        -> Vocos24k (ONNX) -> Pure-JS ISTFT -> 16-Tap Windowed-Sinc 24k->48k Upsampler
 
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
 const ORT_CDN = `${ORT_DIST}ort.min.js`;
@@ -14,14 +16,84 @@ function ensureOrt() {
   return self.ort;
 }
 
-// IEEE-754 float16 -> float32 decoder for compact Audio-CLAP index
-function f16ToF32(h) {
-  const s = (h & 0x8000) >> 15;
-  const e = (h & 0x7c00) >> 10;
-  const f = h & 0x03ff;
-  if (e === 0) return (s ? -1 : 1) * Math.pow(2, -14) * (f / 1024);
-  if (e === 0x1f) return f ? NaN : (s ? -Infinity : Infinity);
-  return (s ? -1 : 1) * Math.pow(2, e - 15) * (1 + f / 1024);
+// Exact Devanagari -> Romanized Nepali transliterator (matches Python training normalizer)
+const DEVA_IND_VOWELS = {
+  "\u0905": "a", "\u0906": "aa", "\u0907": "i", "\u0908": "ee",
+  "\u0909": "u", "\u090a": "oo", "\u090b": "ri", "\u090f": "e",
+  "\u0910": "ai", "\u0913": "o", "\u0914": "au",
+};
+const DEVA_CONSONANTS = {
+  "\u0915": "k", "\u0916": "kh", "\u0917": "g", "\u0918": "gh", "\u0919": "ng",
+  "\u091a": "ch", "\u091b": "chh", "\u091c": "j", "\u091d": "jh", "\u091e": "ny",
+  "\u091f": "t", "\u0920": "th", "\u0921": "d", "\u0922": "dh", "\u0923": "n",
+  "\u0924": "t", "\u0925": "th", "\u0926": "d", "\u0927": "dh", "\u0928": "n",
+  "\u092a": "p", "\u092b": "ph", "\u092c": "b", "\u092d": "bh", "\u092e": "m",
+  "\u092f": "y", "\u0930": "r", "\u0932": "l", "\u0935": "w", "\u0936": "sh",
+  "\u0937": "sh", "\u0938": "s", "\u0939": "h",
+};
+const DEVA_MATRAS = {
+  "\u093e": "a", "\u093f": "i", "\u0940": "i", "\u0941": "u", "\u0942": "u",
+  "\u0943": "ri", "\u0947": "e", "\u0948": "ai", "\u094b": "o", "\u094c": "au",
+};
+const HALANT = "\u094d";
+const ANUSVARA = { "\u0901": "n", "\u0902": "n", "\u0903": "h" };
+
+function devanagariToRoman(text) {
+  const s = String(text || "");
+  let hasDeva = false;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code >= 0x0900 && code <= 0x097f) {
+      hasDeva = true;
+      break;
+    }
+  }
+  if (!hasDeva) return s;
+
+  const out = [];
+  const n = s.length;
+  let i = 0;
+  while (i < n) {
+    const ch = s[i];
+    if (DEVA_CONSONANTS[ch] !== undefined) {
+      out.push(DEVA_CONSONANTS[ch]);
+      const nxt = i + 1 < n ? s[i + 1] : "";
+      if (nxt === HALANT) {
+        i += 2;
+        continue;
+      } else if (DEVA_MATRAS[nxt] !== undefined) {
+        out.push(DEVA_MATRAS[nxt]);
+        i += 2;
+        continue;
+      } else {
+        if (nxt) {
+          const nc = nxt.charCodeAt(0);
+          if (nc >= 0x0900 && nc <= 0x097f && nxt !== "\u0964" && nxt !== "\u0965") {
+            out.push("a");
+          }
+        }
+        i += 1;
+        continue;
+      }
+    } else if (DEVA_IND_VOWELS[ch] !== undefined) {
+      out.push(DEVA_IND_VOWELS[ch]);
+    } else if (ANUSVARA[ch] !== undefined) {
+      out.push(ANUSVARA[ch]);
+    } else if (ch === "\u0964" || ch === "\u0965") {
+      out.push(".");
+    } else {
+      out.push(ch);
+    }
+    i += 1;
+  }
+  return out.join("");
+}
+
+function normalizePrompt(text) {
+  return devanagariToRoman(String(text || ""))
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
 }
 
 class WordPieceTokenizer {
@@ -34,8 +106,7 @@ class WordPieceTokenizer {
   }
 
   encode(text, maxLen = 48) {
-    const clean = String(text || "")
-      .toLowerCase()
+    const clean = normalizePrompt(text)
       .replace(/([.,!?;:()\-/"'])/g, " $1 ")
       .trim();
     const words = clean ? clean.split(/\s+/) : [];
@@ -177,18 +248,47 @@ function istftVocos(realData, imagData, nFreqs = 513, nFrames = 256, nFft = 1024
   return pcm;
 }
 
-// Linear upsample 24kHz -> 48kHz stereo for KotoAudio player
+// Precomputed 16-tap Blackman-windowed sinc half-band kernel for clean 24kHz -> 48kHz 2x upsampling
+const SINC_HALF = 8;
+const SINC_TAPS = (() => {
+  const taps = new Float32Array(SINC_HALF * 2);
+  let sum = 0;
+  const N = SINC_HALF * 2;
+  for (let k = 0; k < N; k++) {
+    const x = k - SINC_HALF + 0.5; // -7.5, -6.5, ..., +7.5
+    const sinc = Math.sin(Math.PI * x) / (Math.PI * x);
+    // Blackman window centered over the 16 taps
+    const u = (k + 0.5) / N;
+    const w = 0.42 - 0.5 * Math.cos(2 * Math.PI * u) + 0.08 * Math.cos(4 * Math.PI * u);
+    taps[k] = sinc * w;
+    sum += taps[k];
+  }
+  for (let k = 0; k < N; k++) taps[k] /= sum;
+  return taps;
+})();
+
+// 16-tap Blackman-windowed sinc 2x upsampler: 24 kHz mono -> 48 kHz stereo (eliminates imaging aliasing)
 function toStereo48k(mono24) {
-  const n48 = mono24.length * 2;
+  const n24 = mono24.length;
+  const n48 = n24 * 2;
   const left = new Float32Array(n48);
   const right = new Float32Array(n48);
-  for (let i = 0; i < mono24.length; i++) {
-    const a = mono24[i];
-    const b = i + 1 < mono24.length ? mono24[i + 1] : a;
-    left[2 * i] = a;
-    left[2 * i + 1] = 0.5 * (a + b);
-    right[2 * i] = a;
-    right[2 * i + 1] = 0.5 * (a + b);
+  const N = SINC_HALF * 2;
+  for (let i = 0; i < n24; i++) {
+    const even = mono24[i];
+    let odd = 0;
+    for (let k = 0; k < N; k++) {
+      let idx = i - SINC_HALF + 1 + k;
+      if (idx < 0) idx = 0;
+      else if (idx >= n24) idx = n24 - 1;
+      odd += mono24[idx] * SINC_TAPS[k];
+    }
+    if (odd > 0.99) odd = 0.99;
+    else if (odd < -0.99) odd = -0.99;
+    left[2 * i] = even;
+    left[2 * i + 1] = odd;
+    right[2 * i] = even;
+    right[2 * i + 1] = odd;
   }
   return { left, right, sampleRate: 48000 };
 }
@@ -203,28 +303,15 @@ function mulberry32(seed) {
   };
 }
 
-function parseBank(buf) {
-  const dv = new DataView(buf);
-  const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
-  if (magic !== "KNB1") throw new Error("Invalid Koto-Nano bank header");
-  const nBank = dv.getUint32(4, true);
-  const embDim = dv.getUint32(8, true);
-  const nMels = dv.getUint32(12, true);
-  const nFrames = dv.getUint32(16, true);
-  let off = 20;
-
-  const embsF16 = new Uint16Array(buf, off, nBank * embDim);
-  const embs = new Float32Array(nBank * embDim);
-  for (let i = 0; i < embsF16.length; i++) embs[i] = f16ToF32(embsF16[i]);
-  off += nBank * embDim * 2;
-
-  const melMin = new Float32Array(buf, off, nBank);
-  off += nBank * 4;
-  const melScale = new Float32Array(buf, off, nBank);
-  off += nBank * 4;
-  const melQ = new Uint8Array(buf, off, nBank * nMels * nFrames);
-
-  return { nBank, embDim, nMels, nFrames, embs, melMin, melScale, melQ };
+function fillGaussian(arr, rand) {
+  for (let i = 0; i < arr.length; i += 2) {
+    const u1 = Math.max(1e-7, rand());
+    const u2 = rand();
+    const mag = Math.sqrt(-2.0 * Math.log(u1));
+    const ang = 2.0 * Math.PI * u2;
+    arr[i] = mag * Math.cos(ang);
+    if (i + 1 < arr.length) arr[i + 1] = mag * Math.sin(ang);
+  }
 }
 
 let ready = false;
@@ -233,8 +320,9 @@ let loadedBaseUrl = null;
 let ortRuntime = null;
 let tokenizer = null;
 let textSess = null;
+let flowSess = null;
+let decSess = null;
 let vocosSess = null;
-let bank = null;
 
 async function loadModel(baseUrl, onProgress) {
   const normalizedBase = String(baseUrl || "").replace(/\/$/, "");
@@ -266,20 +354,15 @@ async function loadModel(baseUrl, onProgress) {
       return ortLib.InferenceSession.create(buf, opts);
     };
 
-    textSess = await loadSession("koto_nano_text.onnx", "CLAP Text Encoder (5 MB)");
-    vocosSess = await loadSession("koto_nano_vocos.onnx", "Vocos 24kHz Neural Vocoder (14 MB)");
-
-    onProgress("Loading Neural Mel Prototype Bank (26 MB)...");
-    const bankBuf = await fetch(`${normalizedBase}/koto_nano_bank.bin`).then((r) => {
-      if (!r.ok) throw new Error("koto_nano_bank.bin not found");
-      return r.arrayBuffer();
-    });
-    bank = parseBank(bankBuf);
+    textSess = await loadSession("koto_nano_text.onnx", "Nepali/Devanagari Text Encoder (6.4 MB)");
+    flowSess = await loadSession("koto_nano_flow.onnx", "2D U-DiT Generative Flow Model (16.3 MB)");
+    decSess = await loadSession("koto_nano_mel_dec.onnx", "2D Mel-VAE Decoder (0.4 MB)");
+    vocosSess = await loadSession("koto_nano_vocos.onnx", "Vocos 24kHz Neural Vocoder (14.2 MB)");
 
     ortRuntime = ortLib;
     loadedBaseUrl = normalizedBase;
     ready = true;
-    onProgress("Koto-Nano ready (client-side neural TTA)");
+    onProgress("Koto-Nano v4 ready (true generative client-side TTA)");
   })().catch((err) => {
     loading = null;
     ready = false;
@@ -289,66 +372,56 @@ async function loadModel(baseUrl, onProgress) {
   return loading;
 }
 
-async function generateAudio(prompt, seed, onProgress) {
+async function generateAudio(prompt, seed, steps, onProgress) {
   if (!ready) throw new Error("Koto-Nano model is not loaded");
+  const ort = ortRuntime;
   const t0 = performance.now();
 
   onProgress("Encoding prompt...");
   const tok = tokenizer.encode(prompt, 48);
   const textOut = await textSess.run({
-    input_ids: new ortRuntime.Tensor("int64", tok.inputIds, [1, tok.length]),
-    attention_mask: new ortRuntime.Tensor("int64", tok.attentionMask, [1, tok.length]),
+    input_ids: new ort.Tensor("int64", tok.inputIds, [1, tok.length]),
+    attention_mask: new ort.Tensor("int64", tok.attentionMask, [1, tok.length]),
   });
-  const ce = textOut.clap_emb.data;
+  const clapEmb = textOut.clap_emb;
 
-  // Score all neural Mel prototypes in Audio-CLAP space
-  const { nBank, embDim, nMels, nFrames, embs, melMin, melScale, melQ } = bank;
-  const scores = new Float32Array(nBank);
-  let bestScore = -1e9;
-  let bestIdx = 0;
-  for (let i = 0; i < nBank; i++) {
-    let dot = 0;
-    const base = i * embDim;
-    for (let d = 0; d < embDim; d++) dot += embs[base + d] * ce[d];
-    scores[i] = dot;
-    if (dot > bestScore) {
-      bestScore = dot;
-      bestIdx = i;
-    }
-  }
-
-  // Seed-controlled variation among close top matches (preserves acoustic crispness!)
+  // Sample initial 2D latent noise z0 ~ N(0, I) of shape [1, 50, 64]
   const useSeed = seed ?? Math.floor(Math.random() * 1e9);
   const rand = mulberry32(useSeed);
-  const closeCandidates = [];
-  for (let i = 0; i < nBank; i++) {
-    if (scores[i] >= bestScore - 0.025) closeCandidates.push(i);
-  }
-  const chosenIdx =
-    closeCandidates.length > 1
-      ? closeCandidates[Math.floor(rand() * Math.min(3, closeCandidates.length))]
-      : bestIdx;
+  const x = new Float32Array(50 * 64);
+  fillGaussian(x, rand);
 
-  // Dequantize selected Vocos Mel [1, 100, 256]
-  const melSize = nMels * nFrames;
-  const mel = new Float32Array(melSize);
-  const qBase = chosenIdx * melSize;
-  const mn = melMin[chosenIdx];
-  const sc = melScale[chosenIdx];
-  const tilt = (rand() - 0.5) * 0.08;
-  for (let m = 0; m < nMels; m++) {
-    const mTilt = tilt * (m / nMels - 0.5);
-    const rowOff = m * nFrames;
-    for (let f = 0; f < nFrames; f++) {
-      mel[rowOff + f] = melQ[qBase + rowOff + f] * sc + mn + mTilt;
-    }
+  // 8-step single-pass rectified flow ODE integration
+  const nSteps = Math.max(4, Math.min(16, (steps ?? 8) | 0));
+  const dt = 1.0 / nSteps;
+  for (let i = 0; i < nSteps; i++) {
+    onProgress(`Synthesizing latent sound (${i + 1}/${nSteps})...`);
+    const tTensor = new ort.Tensor("float32", new Float32Array([i / nSteps]), [1]);
+    const xTensor = new ort.Tensor("float32", x, [1, 50, 64]);
+    const flowOut = await flowSess.run({
+      x: xTensor,
+      t: tTensor,
+      clap_emb: clapEmb,
+    });
+    const v = flowOut.v.data;
+    for (let k = 0; k < x.length; k++) x[k] += dt * v[k];
   }
 
-  onProgress("Decoding 24 kHz neural audio (Vocos)...");
-  const vocOut = await vocosSess.run({
-    mel: new ortRuntime.Tensor("float32", mel, [1, nMels, nFrames]),
+  for (let k = 0; k < x.length; k++) {
+    if (x[k] > 4.5) x[k] = 4.5;
+    else if (x[k] < -4.5) x[k] = -4.5;
+  }
+
+  onProgress("Decoding 2D Mel spectrogram...");
+  const decOut = await decSess.run({
+    z: new ort.Tensor("float32", x, [1, 50, 64]),
   });
-  const pcm24 = istftVocos(vocOut.stft_real.data, vocOut.stft_imag.data, 513, nFrames, 1024, 256);
+
+  onProgress("Vocoding 24 kHz neural audio (Vocos)...");
+  const vocOut = await vocosSess.run({
+    mel: decOut.mel,
+  });
+  const pcm24 = istftVocos(vocOut.stft_real.data, vocOut.stft_imag.data, 513, 256, 1024, 256);
   const stereo48 = toStereo48k(pcm24);
   const ms = Math.round(performance.now() - t0);
   onProgress(`Generated 2.7s neural audio in ${ms} ms (seed ${useSeed})`);
@@ -356,7 +429,7 @@ async function generateAudio(prompt, seed, onProgress) {
 }
 
 self.onmessage = async (event) => {
-  const { type, id, baseUrl, prompt, seed } = event.data || {};
+  const { type, id, baseUrl, prompt, seed, steps } = event.data || {};
   const onProgress = (message) => {
     self.postMessage({ type: "progress", id, message });
   };
@@ -366,7 +439,7 @@ self.onmessage = async (event) => {
       await loadModel(baseUrl, onProgress);
       self.postMessage({ type: "result", id, ready: true });
     } else if (type === "generate") {
-      const res = await generateAudio(prompt, seed, onProgress);
+      const res = await generateAudio(prompt, seed, steps, onProgress);
       self.postMessage(
         {
           type: "result",
