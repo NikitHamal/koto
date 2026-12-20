@@ -1,10 +1,7 @@
-"""Tests for HTTP Range support in koto.studio and Koto-Nano on-demand bank loading."""
+"""Tests for HTTP Range support in koto.studio."""
 from __future__ import annotations
 
 import http.client
-import os
-import shutil
-import subprocess
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -14,7 +11,7 @@ import pytest
 from koto import studio
 
 ROOT = Path(__file__).resolve().parents[1]
-BANK_PATH = ROOT / "docs" / "models" / "koto-nano" / "koto_nano_bank.bin"
+MODEL_PATH = ROOT / "docs" / "models" / "koto-nano" / "koto_nano_flow.onnx"
 
 
 @pytest.fixture()
@@ -125,55 +122,48 @@ def test_path_traversal_blocked_with_range_header(studio_server, path):
     assert status == 404
 
 
-def test_range_slices_against_real_koto_nano_bank(monkeypatch: pytest.MonkeyPatch):
-    """Verify exact header, index, and prototype slices over HTTP against koto_nano_bank.bin."""
-    assert BANK_PATH.is_file(), f"Missing {BANK_PATH}"
-    monkeypatch.setattr(studio, "WEB", str(BANK_PATH.parent))
+def test_range_slices_against_real_koto_nano_model(monkeypatch: pytest.MonkeyPatch):
+    """Verify exact header, middle, and tail slices over HTTP against koto_nano_flow.onnx."""
+    assert MODEL_PATH.is_file(), f"Missing {MODEL_PATH}"
+    monkeypatch.setattr(studio, "WEB", str(MODEL_PATH.parent))
     server = ThreadingHTTPServer(("127.0.0.1", 0), studio.Handler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        total = BANK_PATH.stat().st_size
-        assert total == 26_632_020
+        total = MODEL_PATH.stat().st_size
+        assert total > 65_536
 
-        # 20-byte header
-        st, hdrs, header_bytes = _get(port, "/koto_nano_bank.bin", {"Range": "bytes=0-19"})
+        with open(MODEL_PATH, "rb") as f:
+            expected_head = f.read(64)
+            mid_start = total // 2
+            f.seek(mid_start)
+            expected_mid = f.read(25_600)
+            tail_len = 128
+            f.seek(total - tail_len)
+            expected_tail = f.read(tail_len)
+
+        # 64-byte header slice
+        st, hdrs, header_bytes = _get(port, "/koto_nano_flow.onnx", {"Range": "bytes=0-63"})
         assert st == 206
-        assert hdrs["Content-Range"] == f"bytes 0-19/{total}"
-        assert header_bytes[:4] == b"KNB1"
-        assert len(header_bytes) == 20
+        assert hdrs["Content-Range"] == f"bytes 0-63/{total}"
+        assert header_bytes == expected_head
 
-        # 1,032,000-byte index body
-        st, hdrs, index_bytes = _get(port, "/koto_nano_bank.bin", {"Range": "bytes=20-1032019"})
+        # 25,600-byte middle slice
+        mid_end = mid_start + 25_600 - 1
+        st, hdrs, mid_bytes = _get(
+            port, "/koto_nano_flow.onnx", {"Range": f"bytes={mid_start}-{mid_end}"}
+        )
         assert st == 206
-        assert hdrs["Content-Range"] == f"bytes 20-1032019/{total}"
-        assert len(index_bytes) == 1_032_000
+        assert hdrs["Content-Range"] == f"bytes {mid_start}-{mid_end}/{total}"
+        assert mid_bytes == expected_mid
 
-        # Single 25,600-byte Mel prototype (index 7)
-        start = 1_032_020 + 7 * 25_600
-        end = start + 25_600 - 1
-        st, hdrs, proto_bytes = _get(port, "/koto_nano_bank.bin", {"Range": f"bytes={start}-{end}"})
+        # 128-byte suffix slice
+        st, hdrs, tail_bytes = _get(port, "/koto_nano_flow.onnx", {"Range": f"bytes=-{tail_len}"})
         assert st == 206
-        assert hdrs["Content-Range"] == f"bytes {start}-{end}/{total}"
-        assert len(proto_bytes) == 25_600
-
-        # Verify byte-for-byte against direct file read
-        with open(BANK_PATH, "rb") as f:
-            f.seek(start)
-            assert proto_bytes == f.read(25_600)
+        assert hdrs["Content-Range"] == f"bytes {total - tail_len}-{total - 1}/{total}"
+        assert tail_bytes == expected_tail
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_koto_nano_engine_js_suite():
-    """Run Node unit tests for KotoNanoEngine range loading, caching, fallback, and equivalence."""
-    res = subprocess.run(
-        ["node", "--test", str(ROOT / "tests" / "test_koto_nano_range.mjs")],
-        capture_output=True,
-        text=True,
-    )
-    assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
