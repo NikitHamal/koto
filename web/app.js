@@ -6,6 +6,7 @@ import { KotoNanoEngine } from "./runtime/koto-nano-engine.js";
 
 const $ = (id) => document.getElementById(id);
 let out = null,
+  specDirty = false,
   cursor = 0,
   playing = false,
   loop = false,
@@ -159,35 +160,105 @@ function drawWave() {
   }
 }
 
+const SPEC_N = 1024;
+const SPEC_LUT_SIZE = 1024;
+const SPEC_HANN = new Float32Array(SPEC_N);
+const FFT_REV = new Uint16Array(SPEC_N);
+const FFT_COS = new Float32Array(SPEC_N);
+const FFT_SIN = new Float32Array(SPEC_N);
+const SPEC_LUT = new Uint8Array(SPEC_LUT_SIZE * 3);
+const specRe = new Float32Array(SPEC_N);
+const specIm = new Float32Array(SPEC_N);
+
+for (let i = 0; i < SPEC_N; i++) {
+  SPEC_HANN[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (SPEC_N - 1));
+}
+for (let i = 1, j = 0; i < SPEC_N; i++) {
+  let b = SPEC_N >> 1;
+  for (; j & b; b >>= 1) j ^= b;
+  j ^= b;
+  FFT_REV[i] = j;
+}
+for (let half = 1; half < SPEC_N; half <<= 1) {
+  const a = -Math.PI / half;
+  for (let k = 0; k < half; k++) {
+    FFT_COS[half + k] = Math.cos(a * k);
+    FFT_SIN[half + k] = Math.sin(a * k);
+  }
+}
+for (let i = 0; i < SPEC_LUT_SIZE; i++) {
+  const u = i / (SPEC_LUT_SIZE - 1);
+  const o = i * 3;
+  SPEC_LUT[o] = Math.round(255 * Math.min(1, u * 1.6));
+  SPEC_LUT[o + 1] = Math.round(208 * Math.pow(u, 1.5));
+  SPEC_LUT[o + 2] = Math.round(40 * u);
+}
+
+let specRowCacheH = 0;
+let specRowToUnique = null;
+let specUniqueBins = null;
+let specBinR = null;
+let specBinG = null;
+let specBinB = null;
+
+function ensureSpecRowCache(H) {
+  if (specRowCacheH === H) return;
+  specRowCacheH = H;
+  const rowToUnique = new Uint16Array(H);
+  const unique = [];
+  const binToUnique = new Int16Array(SPEC_N >> 1).fill(-1);
+  for (let y = 0; y < H; y++) {
+    const f = Math.pow(y / H, 2.2);
+    const bin = Math.min((SPEC_N >> 1) - 1, Math.floor((f * SPEC_N) / 2));
+    let uIdx = binToUnique[bin];
+    if (uIdx === -1) {
+      uIdx = unique.length;
+      binToUnique[bin] = uIdx;
+      unique.push(bin);
+    }
+    rowToUnique[y] = uIdx;
+  }
+  specRowToUnique = rowToUnique;
+  specUniqueBins = new Uint16Array(unique);
+  specBinR = new Uint8Array(unique.length);
+  specBinG = new Uint8Array(unique.length);
+  specBinB = new Uint8Array(unique.length);
+}
+
+ensureSpecRowCache(420);
+
 function fft(re, im) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let b = n >> 1;
-    for (; j & b; b >>= 1) j ^= b;
-    j ^= b;
+  for (let i = 1; i < SPEC_N; i++) {
+    const j = FFT_REV[i];
     if (i < j) {
-      [re[i], re[j]] = [re[j], re[i]];
-      [im[i], im[j]] = [im[j], im[i]];
+      const tr = re[i];
+      re[i] = re[j];
+      re[j] = tr;
+      const ti = im[i];
+      im[i] = im[j];
+      im[j] = ti;
     }
   }
-  for (let len = 2; len <= n; len <<= 1) {
-    const a = (-2 * Math.PI) / len,
-      wr = Math.cos(a),
-      wi = Math.sin(a);
-    for (let i = 0; i < n; i += len)
-      for (let k = 0, cr = 1, ci = 0; k < len / 2; k++) {
-        const ur = re[i + k],
-          ui = im[i + k],
-          vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci,
-          vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
-        re[i + k] = ur + vr;
-        im[i + k] = ui + vi;
-        re[i + k + len / 2] = ur - vr;
-        im[i + k + len / 2] = ui - vi;
-        const t = cr * wr - ci * wi;
-        ci = cr * wi + ci * wr;
-        cr = t;
+  for (let len = 2; len <= SPEC_N; len <<= 1) {
+    const half = len >> 1;
+    for (let i = 0; i < SPEC_N; i += len) {
+      for (let k = 0; k < half; k++) {
+        const idx = i + k;
+        const idx2 = idx + half;
+        const cr = FFT_COS[half + k];
+        const ci = FFT_SIN[half + k];
+        const r2 = re[idx2];
+        const i2 = im[idx2];
+        const vr = r2 * cr - i2 * ci;
+        const vi = r2 * ci + i2 * cr;
+        const ur = re[idx];
+        const ui = im[idx];
+        re[idx] = ur + vr;
+        im[idx] = ui + vi;
+        re[idx2] = ur - vr;
+        im[idx2] = ui - vi;
       }
+    }
   }
 }
 
@@ -195,40 +266,73 @@ function drawSpec() {
   const c = $("spec"),
     g = c.getContext("2d"),
     W = c.width,
-    H = c.height,
-    N = 1024;
+    H = c.height;
   g.fillStyle = "#10130e";
   g.fillRect(0, 0, W, H);
+  specDirty = false;
   if (!out) return;
-  const win = new Float32Array(N).map(
-    (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)),
-  );
+  ensureSpecRowCache(H);
   const img = g.createImageData(W, H),
-    re = new Float32Array(N),
-    im = new Float32Array(N);
+    data = img.data,
+    left = out.left,
+    right = out.right,
+    leftLen = left.length,
+    minLen = Math.min(leftLen, right.length),
+    maxStart = Math.max(0, leftLen - SPEC_N),
+    uBins = specUniqueBins,
+    uCount = uBins.length,
+    rowToUnique = specRowToUnique,
+    binR = specBinR,
+    binG = specBinG,
+    binB = specBinB,
+    invN = 1 / SPEC_N,
+    lutScale = SPEC_LUT_SIZE - 1,
+    rowStride = W * 4;
   for (let x = 0; x < W; x++) {
-    const start = Math.floor((x * Math.max(0, out.left.length - N)) / (W - 1));
-    for (let i = 0; i < N; i++) {
-      re[i] =
-        0.5 *
-        ((out.left[start + i] || 0) + (out.right[start + i] || 0)) *
-        win[i];
-      im[i] = 0;
+    const start = Math.floor((x * maxStart) / (W - 1));
+    if (start + SPEC_N <= minLen) {
+      for (let i = 0; i < SPEC_N; i++) {
+        specRe[i] = 0.5 * (left[start + i] + right[start + i]) * SPEC_HANN[i];
+      }
+    } else {
+      for (let i = 0; i < SPEC_N; i++) {
+        specRe[i] =
+          0.5 * ((left[start + i] || 0) + (right[start + i] || 0)) * SPEC_HANN[i];
+      }
     }
-    fft(re, im);
+    specIm.fill(0);
+    fft(specRe, specIm);
+    for (let k = 0; k < uCount; k++) {
+      const bin = uBins[k];
+      const r = specRe[bin];
+      const m = specIm[bin];
+      const db = 20 * Math.log10(Math.sqrt(r * r + m * m) * invN + 1e-9);
+      let u = (db + 100) / 70;
+      if (u < 0) u = 0;
+      else if (u > 1) u = 1;
+      const lutOff = ((u * lutScale + 0.5) | 0) * 3;
+      binR[k] = SPEC_LUT[lutOff];
+      binG[k] = SPEC_LUT[lutOff + 1];
+      binB[k] = SPEC_LUT[lutOff + 2];
+    }
+    let o = ((H - 1) * W + x) * 4;
     for (let y = 0; y < H; y++) {
-      const f = Math.pow(y / H, 2.2),
-        bin = Math.min(N / 2 - 1, Math.floor((f * N) / 2));
-      const db = 20 * Math.log10(Math.hypot(re[bin], im[bin]) / N + 1e-9),
-        u = Math.min(1, Math.max(0, (db + 100) / 70));
-      const o = ((H - 1 - y) * W + x) * 4;
-      img.data[o] = 255 * Math.min(1, u * 1.6);
-      img.data[o + 1] = 208 * Math.pow(u, 1.5);
-      img.data[o + 2] = 40 * u;
-      img.data[o + 3] = 255;
+      const uIdx = rowToUnique[y];
+      data[o] = binR[uIdx];
+      data[o + 1] = binG[uIdx];
+      data[o + 2] = binB[uIdx];
+      data[o + 3] = 255;
+      o -= rowStride;
     }
   }
   g.putImageData(img, 0, 0);
+}
+
+function updateSpec() {
+  specDirty = true;
+  if (!$("spec").hidden) {
+    drawSpec();
+  }
 }
 
 function stats() {
@@ -289,7 +393,7 @@ function doRender() {
     }
     const ms = performance.now() - t0;
     drawWave();
-    drawSpec();
+    updateSpec();
     stats();
     $("play").disabled = $("stop").disabled = $("dl").disabled = $("variant").disabled = false;
     status(`Rendered in ${ms.toFixed(1)} ms · WASM ${version()} · ${out.hash}`);
@@ -371,7 +475,7 @@ async function runNeuralPrompt(text, autoPlay = true) {
     $("category").textContent = "Koto-Nano · Client-side Neural TTA";
     setLoop(false);
     drawWave();
-    drawSpec();
+    updateSpec();
     stats();
     hideLoader();
     setBusy(false);
@@ -441,6 +545,9 @@ function view(spec) {
   $("spec").hidden = !spec;
   $("waveTab").setAttribute("aria-pressed", String(!spec));
   $("specTab").setAttribute("aria-pressed", String(spec));
+  if (spec && (specDirty || !out)) {
+    drawSpec();
+  }
 }
 
 const fail = (e) => status(e.message || String(e), "err");
